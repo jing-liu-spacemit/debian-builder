@@ -1,0 +1,148 @@
+#!/bin/bash
+# 内核打包里本地拷贝的替代实现。build-kernel.sh 编译时把本目录放在 PATH 最前面。
+#
+# 为什么需要：SpacemiT Studio 实例里的 rsync 做本地拷贝会一直卡住，卡住的进程收不到
+# 信号，timeout 也停不下来。内核编译只用到两种本地拷贝写法，这里逐字识别，用 tar 完成：
+#
+#   1. 头文件筛选（内核 Makefile 的 headers 目标，每次编译都会用到）：
+#        rsync -mrl --include='*/' --include='*\.h' --exclude='*' 源 目标
+#   2. 目录归档（只在不带 pkg.linux.mintools 构建配置、编译 usbip、rtla 等工具时用到）：
+#        rsync -a 源/ 目标
+#
+# 按 rsync 的语义实现：源以 / 结尾时拷贝目录内容，否则把目录本身拷成 目标/源名；目标里
+# 已有的其他文件保留；已有的文件、符号链接被替换而不是写穿；硬链接拆成独立文件（rsync -a
+# 不带 -H）。头文件筛选只拷 *.h 普通文件和符号链接，不建空目录（-m），不保留属主和时间，
+# 新目录权限为源权限去掉 umask（没有 -p、-t、-o）。
+# 与 rsync 仍有两处差别，内核编译不受影响：头文件筛选时目标里已有的同名头文件总会重写，
+# 权限换成源权限去掉 umask（rsync 会跳过内容和时间都相同的文件，并保留已有文件的权限）。
+# 源里有套接字、或目标在源目录里面时，交给真正的 rsync。
+#
+# 其他任何写法（多个源、--delete、--link-dest、远程路径、选项顺序不同等）都原样交给
+# 真正的 rsync，并加上 --no-inc-recursive。真正的 rsync 取 REAL_RSYNC，没有设置时在
+# PATH 里跳过本目录查找，所以手工编译时只需要把本目录加到 PATH 最前面。
+set -euo pipefail
+
+die() { printf '错误: %s\n' "$*" >&2; exit 1; }
+
+self=${BASH_SOURCE[0]}
+
+real_rsync() {
+    local candidate=${REAL_RSYNC:-} dir
+    local -a path_dirs
+    # REAL_RSYNC 必须是指向别的程序的路径。写成裸名字会经 PATH 找回本脚本，指向本脚本
+    # （含符号链接、硬链接，-ef 按 inode 比较）会无限 exec；这些情况都改为在 PATH 里查找。
+    if [[ $candidate != */* ]] || [ ! -x "$candidate" ] || [ "$candidate" -ef "$self" ]; then
+        candidate=""
+    fi
+    if [ -z "$candidate" ]; then
+        IFS=: read -r -a path_dirs <<< "$PATH"
+        for dir in "${path_dirs[@]}"; do
+            [ -n "$dir" ] || dir=.
+            if [ -f "$dir/rsync" ] && [ -x "$dir/rsync" ] && ! [ "$dir/rsync" -ef "$self" ]; then
+                candidate=$dir/rsync
+                break
+            fi
+        done
+    fi
+    [ -n "$candidate" ] || die "找不到真正的 rsync，无法执行这个 rsync 调用。请安装 rsync（apt-get install rsync）。"
+    exec "$candidate" --no-inc-recursive "$@"
+}
+
+# 源和目标都必须是普通的本地路径：含冒号的路径 rsync 可能当成远程地址，以 - 开头的
+# 会被 rsync 当成选项，这些都交给真正的 rsync。
+local_path() {
+    [ -n "$1" ] && [[ $1 != *:* ]] && [[ $1 != -* ]]
+}
+
+# 新建目录按 rsync 不带 -p 的规则设权限：源目录的读写执行位去掉 umask。
+new_dir_mode() {
+    printf '%o' $(( 0$(stat -c %a -- "$1") & 0777 & ~0$(umask) ))
+}
+
+archive() {  # rsync -a 源/ 目标
+    local src=${1%/} dest=$2
+    [ -n "$src" ] || src=/
+    if [ -d "$dest" ] && [ "$src" -ef "$dest" ]; then
+        exit 0  # 源和目标是同一个目录，rsync 什么也不做
+    fi
+    [ -d "$dest" ] || mkdir -- "$dest"  # 与 rsync 相同，只建最后一级
+    # --hard-dereference：rsync -a 不保留硬链接。--format=pax 保留秒以下的修改时间。
+    # tar -p 保留权限，root 运行时也保留属主，与 rsync -a 的 -p、-o、-g 一致；解包时替换
+    # 已有文件和符号链接，不会写到链接指向的地方。
+    (cd -- "$src" && tar --format=pax --hard-dereference -cf - .) \
+        | (cd -- "$dest" && tar -xpf - --delay-directory-restore)
+}
+
+headers() {  # rsync -mrl --include='*/' --include='*\\.h' --exclude='*' 源 目标
+    local src=$1 dest=$2 base start target created=0 file d
+    local -a files=()
+    local -A dirs=()
+    case $src in
+        */) base=${src%/}; [ -n "$base" ] || base=/; start=.; target=$dest ;;     # 拷目录内容
+        *) base=$(dirname -- "$src"); start=./$(basename -- "$src")             # 拷成 目标/源名
+           target=$dest/${start#./} ;;
+    esac
+    if [ -d "$target" ] && [ "$target" -ef "$base/$start" ]; then
+        return 0  # 源和目标是同一个目录，rsync 什么也不做
+    fi
+    # 列出要拷的 .h（不用临时文件，TMPDIR 不可写时也能用）；find 失败时整体失败。
+    mapfile -d '' files < <(cd -- "$base" && find "$start" \( -type f -o -type l \) -name '*.h' -print0 | sort -z)
+    wait $! || die "列出 $src 里的头文件失败。"
+    # 通往这些文件的目录也要进归档（-m：不含 .h 的目录不建）。
+    for file in "${files[@]}"; do
+        d=${file%/*}
+        while [ -z "${dirs[$d]:-}" ]; do
+            dirs[$d]=1
+            [ "$d" != "$start" ] || break
+            d=${d%/*}
+        done
+    done
+    # 源以 / 结尾时，即使没有 .h，rsync 也会建出目标目录本身。
+    [ "$start" != . ] || dirs[.]=1
+    if [ "${#dirs[@]}" -eq 0 ]; then
+        return 0  # 源不带 / 且没有 .h：rsync 什么也不建
+    fi
+    if [ ! -d "$dest" ]; then
+        mkdir -- "$dest"  # 与 rsync 相同，只建最后一级；上级目录不存在时报错
+        created=1
+    fi
+    # 新建的目录取源目录权限，已有目录的属性保持不变（--no-overwrite-dir）；不保留属主和
+    # 时间。--delay-directory-restore 让目录权限在全部解完后才设置，源目录只读时也能把
+    # 文件写进去。
+    {
+        printf '%s\0' "${!dirs[@]}" | sort -z
+        [ "${#files[@]}" -eq 0 ] || printf '%s\0' "${files[@]}"
+    } | (cd -- "$base" && tar --null --no-recursion --hard-dereference -T - -cf -) \
+      | (cd -- "$dest" && tar -xf - --no-same-owner --no-same-permissions --touch --no-overwrite-dir \
+            --delay-directory-restore)
+    if [ "$created" -eq 1 ] && [ "$start" = . ]; then
+        chmod -- "$(new_dir_mode "$base")" "$dest"
+    fi
+}
+
+# 目标在源目录里面（或就是源下的某个目录）时，tar 会把正在写的目标也归档进去，交给 rsync。
+dest_inside_src() {  # 源目录 目标
+    local s d
+    s=$(realpath -- "$1") || return 1
+    d=$(realpath -m -- "$2") || return 1
+    [ "$d" != "$s" ] && [[ $d/ == "$s"/* ]]
+}
+
+# 写法 2：rsync -a 源/ 目标，源是目录（不是指向目录的符号链接）。
+if [ $# -eq 3 ] && [ "$1" = -a ] && [[ $2 == */ ]] && local_path "$2" && local_path "$3" \
+    && [ -d "$2" ] && [ ! -L "${2%/}" ] && ! dest_inside_src "$2" "$3" \
+    && [ -z "$(find "$2" -type s -print -quit 2>/dev/null)" ]; then
+    archive "$2" "$3"
+    exit 0
+fi
+
+# 写法 1：头文件筛选，选项和规则的顺序必须与内核 Makefile 完全相同。
+if [ $# -eq 6 ] && [ "$1" = -mrl ] && [ "$2" = '--include=*/' ] \
+    && { [ "$3" = '--include=*\.h' ] || [ "$3" = '--include=*.h' ]; } && [ "$4" = '--exclude=*' ] \
+    && local_path "$5" && local_path "$6" && [ -d "$5" ] && [ ! -L "${5%/}" ] \
+    && ! dest_inside_src "$5" "$6"; then
+    headers "$5" "$6"
+    exit 0
+fi
+
+real_rsync "$@"

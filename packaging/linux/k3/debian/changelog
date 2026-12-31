@@ -1,0 +1,228 @@
+linux-spacemit (6.18.3-1+spacemit21+dev1) trixie; urgency=medium
+
+  * Package the K3 development snapshot separately from the v1.0.1 kernel.
+    Omit signing material and test keys. Retain the release driver fixes.
+
+ -- SpacemiT Debian <noreply@spacemit.com>  Sun, 27 Dec 2026 12:00:00 +0000
+
+linux-spacemit (6.18.3-1+spacemit21) trixie; urgency=medium
+
+  * Wait for the PCIe link before scanning K3 root ports to avoid losing
+    NVMe drives to early port isolation on Pico-ITX. Keep the link-up
+    interrupt for devices that become ready after the timeout.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Mon, 14 Dec 2026 20:14:44 +0800
+
+linux-spacemit (6.18.3-1+spacemit20) trixie; urgency=medium
+
+  * Apply the SpacemiT linux-6.18 Gerrit fixes for stmmac RX handling
+    across suspend/resume, requested for the K3 suspend/resume aging issue:
+    - net: stmmac: take ownership of saved RX state at poll entry
+      (upstream 26219e9402c2)
+    - net: stmmac: restore RX DMA descriptors and XSK pools on resume
+      (vendor adaptation of a series still under upstream review)
+  * Prepare the packaging for public use:
+    - Drop the internal Vcs-Git/Vcs-Browser fields; the packaging is
+      published in debian-builder (packaging/linux/k3).
+    - Point patch origins at the public spacemit-com/linux-6.18 commits
+      and record the public ubuntu/stubble base in SOURCE.json.
+    - Replace internal build-service links in comments.
+  * Accept a downstream version suffix after +spacemitN on trixie, so
+    a customer build such as 6.18.3-1+spacemit20+acme1 can generate
+    its control file.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Wed, 09 Dec 2026 10:00:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit19) trixie; urgency=medium
+
+  * Build the K3 UEFI kernel from the shared Bianbu board defconfig to
+    reduce the number of optional drivers built for the product.
+  * Keep the Debian boot, firmware update, debugging and module signing
+    settings in the K3 UEFI configuration fragment.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Sun, 06 Dec 2026 03:33:48 +0800
+
+linux-spacemit (6.18.3-1+spacemit18) trixie; urgency=medium
+
+  * Drop the K3 AU4562 non-boost voltage override to restore the board
+    device tree's 0.91 V operating points.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 26 Nov 2026 16:30:40 +0800
+
+linux-spacemit (6.18.3-1+spacemit17) trixie; urgency=medium
+
+  * Disable ACPI_PROCESSOR in the device-tree K3 platform configuration so
+    its ACPI_PROCESSOR_IDLE selection cannot force CPU_IDLE back on. Keep
+    the ACPI framework, vendor frequency scaling and system suspend enabled.
+    This temporarily limits the unused ACPI processor path; restore it with
+    idle management after an upstream platform fix has been validated.
+  * Check the requested CPU_IDLE disable against the final generated kernel
+    configuration during the existing pre-compilation setup check.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Tue, 10 Nov 2026 22:18:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit16) trixie; urgency=medium
+
+  * Temporarily disable CONFIG_CPU_IDLE in the K3 platform configuration
+    while investigating intermittent RCU stalls. Keep CPU frequency
+    scaling and suspend configuration unchanged; no driver patch is added.
+    Re-enable idle management after the upstream platform fix is validated.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Tue, 10 Nov 2026 20:46:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit15) trixie; urgency=medium
+
+  * Build in a fixed RSA module signing certificate instead of an ephemeral
+    ECDSA key and leave module signing to the Jenkins job, which holds the
+    private key, so the same commit rebuilds to the same bytes. The
+    ephemeral ECDSA certificate did not load at boot (likely because
+    CRYPTO_ECDSA=m) and every module tainted the kernel.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Sun, 08 Nov 2026 08:35:32 +0800
+
+linux-spacemit (6.18.3-1+spacemit14) trixie; urgency=medium
+
+  * Allocate the next ABI for the sealed-kernel upgrade path so the first
+    sealed generation keeps independent modules, device trees and boot
+    files as a rollback target. Let the stable metapackage select this
+    complete new group through its exact version dependency.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 22:54:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit13) trixie; urgency=medium
+
+  * Seal the kernel and this release's supported K3 device trees in the
+    binary package so standard GRUB can load vmlinux without a target-side
+    generator or stubble-specific menu setting. Keep initrd external.
+  * Vendor the fixed stubble sources and validate the embedded bytes before
+    package checksums are generated; retain old image recovery entries
+    without letting their former default override the new kernel menu.
+  * Preserve the image's declared board arguments in shared GRUB defaults so
+    future normal and recovery entries retain the working boot conditions.
+  * Keep provenance and migration files beside the actual device trees so
+    Debian's directory aliases and /usr relocation preserve the boot group.
+  * Use Jenkins as the single build owner to prevent competing artifacts
+    with the same package version. Keep the previous ABI groups intact.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 17:54:05 +0800
+
+linux-spacemit (6.18.3-1+spacemit12) trixie; urgency=medium
+
+  * Apply the K3 CPUIdle maintainers' Gerrit 22019 timer device-tree
+    change: remove the dedicated timer-broadcast property and retain
+    the existing clockevents fallback, idle states and local timer flags.
+    Do not change CPUIdle or ACPI configuration.
+  * Allocate a new Debian ABI serial so the previous kernel, modules,
+    device trees and stubble image remain available for rollback.
+    Full package and board validation are pending; existing images do
+    not contain this change.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 13:20:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit11) trixie; urgency=medium
+
+  * Serialize DisplayPort Auxiliary (AUX) hardware transfers and resets
+    across DRM native access and the driver's custom EDID path. Use a
+    separate innermost mutex to avoid recursively taking DRM hw_mutex
+    or the display mode mutex during a transfer.
+  * Keep the disconnected native-read timeout bound, reply handling and
+    existing retry policy. Do not change CPUIdle, ACPI or timer selection.
+  * Allocate the next Debian ABI serial so the previous kernel remains
+    available for rollback. Full package and hardware validation are
+    pending; this does not claim to fix USB-C receiver or suspend issues.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 18:07:36 +0800
+
+linux-spacemit (6.18.3-1+spacemit10) trixie; urgency=medium
+
+  * Bound repeated DisplayPort Auxiliary (AUX) native-read timeouts on
+    explicitly disconnected connectors without a force-on override. Keep
+    a real first transfer, reset the timed-out channel, and return the
+    original timeout for the generic helper to retry.
+  * Preserve the existing connected, unknown and forced-on retry policy,
+    writes, I2C-over-AUX transfers and completed hardware reply handling.
+  * Local review candidate: driver-object compilation passed. Full package
+    and hardware validation are still pending; kernel release is unchanged.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 08:47:14 +0800
+
+linux-spacemit (6.18.3-1+spacemit9) trixie; urgency=medium
+
+  * Raise the sixteen non-boost operating points of the K3 X100 OPP table
+    for the spacemit,au4562 PMIC solution from 0.91 V to 0.95 V, matching
+    table 0 (tda38740 and other PMICs) which already used 0.95 V. The two
+    1.0 V entries in each table are the boost frequencies and unchanged.
+
+  * Carried as a quilt patch, not as a change to the tracked source tree.
+    The source package is built from the fixed vendor orig, so an
+    unrecorded difference in the tree would be rejected outright.
+
+  * This complements the U-Boot side, where the SPL device tree already
+    sets the X100 tdcdc2 and A100 adcdc1/adcdc2 initial supplies to
+    950 mV. SPL governs the supply during DDR and PCIe link training; the
+    OPP table governs what the kernel requests afterwards.
+
+  * Measured on the assigned BS01DCMA validation board against the
+    pre-patch firmware: 1 boot failure in 5 reboots before, where the
+    82200000 PCIe PHY never locked and no link came up at all; 10 of 10
+    reboots passed after, with all six PHYs locking every time. One board,
+    small sample. Does not establish the root cause and does not cover
+    cold boot, sustained load, UFS or firmware update.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Fri, 30 Oct 2026 10:00:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit5) trixie; urgency=medium
+
+  * Backport upstream ONIE unknown-TLV offset fix so probe and shutdown
+    workers terminate without a diagnostic out-of-tree module override.
+  * Add an experimental K3 protected-clock provider implementation that
+    retains read-only critical parent references for firmware-owned clocks.
+    Requires a matching firmware DT handoff; no global clock policy change.
+  * Keep full debug/BTF outputs and normal kernel features. A new Debian
+    ABI serial preserves previous kernel, DTB and initrd for rollback.
+    This reference build is not firmware-update or hardware qualification.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Wed, 21 Oct 2026 02:10:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit4) trixie; urgency=medium
+
+  * Enable CONFIG_DMI, CONFIG_DMIID and CONFIG_DMI_SYSFS for the K3 UEFI
+    flavour.  EDK2 already publishes SMBIOS 3.0; Linux must expose it so
+    standard hardware identification works and fwupd can derive the system
+    firmware vendor ID without a SpacemiT-specific quirk.
+  * Keep ACPI and capsule delivery policy unchanged.  This configuration is
+    a build input; it does not itself approve a boot, firmware update or
+    publication.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Tue, 20 Oct 2026 14:10:00 +0800
+
+linux-spacemit (6.18.3-1+spacemit3) trixie; urgency=medium
+
+  * Use the upstream zlib DWARF compression option for the K3 UEFI
+    reference flavour, retaining full debug information, debug packages
+    and BTF generation while reducing local build working space.
+  * Keep the full package and hardware validation requirements unchanged;
+    this reference configuration is not a successful kernel build or boot.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Mon, 19 Oct 2026 00:17:01 +0800
+
+linux-spacemit (6.18.3-1+spacemit2) trixie; urgency=medium
+
+  * Use Debian's full upstream version and per-suite ABI serial for K3
+    reference builds, so a newer kernel keeps the previous modules and DTBs.
+  * Accept the existing +spacemitN derivative revision in the trixie rule;
+    preserve the original Debian revision and security update formats.
+  * Keep the earlier UNRELEASED preview entry unchanged. This target suite
+    does not approve publication, installation, firmware writes or boot.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Sun, 18 Oct 2026 18:40:39 +0800
+
+linux-spacemit (6.18.3-1+spacemit1) UNRELEASED; urgency=medium
+
+  * Keep Debian 6.18.3-1 packaging permanently on the fixed K3 vendor tree.
+  * Add an explicit K3 UEFI validation flavour and Debian 13 GCC 14 override.
+  * Preserve the upstream Debian quilt series and its original copyright.
+    No package build, boot, upgrade or hardware qualification is implied.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 15 Oct 2026 19:10:00 +0800
+

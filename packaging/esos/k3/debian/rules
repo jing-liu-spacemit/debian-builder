@@ -1,0 +1,104 @@
+#!/usr/bin/make -f
+# Debian rules file for ESOS
+
+# Uncomment this to turn on verbose mode.
+#export DH_VERBOSE = 1
+
+# Set environment variables for the build
+export TOP_DIR = $(CURDIR)
+export TOP_BSP_DIR = $(TOP_DIR)/bsp/spacemit
+export TOP_ESOS_BASE_DEFCONF = $(TOP_BSP_DIR)/.esos_top.config
+export TOP_CROSS_COMPILE=riscv64-unknown-elf-
+
+# Native vs cross detection (same idea as opensbi/debian/rules).
+# The payload compiler is riscv64-unknown-elf-gcc (newlib / bare-metal):
+#   - native (bianbu riscv64): system gcc-riscv64-unknown-elf + prebuilt newlib
+#   - cross  (x86_64 container): bundled x86_64 toolchain (ships its own newlib)
+#
+# The prebuilt newlib travels as debian/lib.tar.gz and is handed to the linker
+# via -L: the cross gcc ignores LIBRARY_PATH, and copying the archives into
+# /usr/lib/gcc/... requires root, which PPA builders do not have.
+DEB_HOST_ARCH  ?= $(shell dpkg-architecture -qDEB_HOST_ARCH)
+DEB_BUILD_ARCH ?= $(shell dpkg-architecture -qDEB_BUILD_ARCH)
+ifeq ($(DEB_HOST_ARCH),$(DEB_BUILD_ARCH))
+RTT_EXEC_PATH = /usr/bin
+EXTRA_LFLAGS = -L$(TOP_DIR)/debian/lib
+else
+RTT_EXEC_PATH = $(TOP_DIR)/tools/toolchain/spacemit-toolchain-elf-newlib-x86_64-v1.0.9/bin
+# The bundled toolchain ships its own newlib; no extra -L needed.
+EXTRA_LFLAGS =
+endif
+
+# get the commit ID
+GIT_INSIDE := $(shell git rev-parse --is-inside-work-tree 2>/dev/null)
+ifeq ($(GIT_INSIDE),true)
+	COMMIT_ID := $(shell git rev-parse --short HEAD)
+endif
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# Create base configuration for k3_all_cores
+	echo "export TOP_TARGET_CHIP=rt24" > $(TOP_ESOS_BASE_DEFCONF)
+	touch ${TOP_BSP_DIR}/rtconfig.h
+
+override_dh_gencontrol:
+	# Same convention as opensbi-spacemit / u-boot-spacemit: debian/control
+	# declares XBS-Commit-Id as a misc:CommitId substitution variable, and the
+	# value is supplied here.
+	echo "misc:CommitId=$(COMMIT_ID)" >> debian/esos-spacemit.substvars
+	dh_gencontrol
+
+override_dh_auto_build:
+	# Source assembly is done before the build, never by downloading moving HEAD.
+	test -f components/esos-lite/rt-thread/build_top.sh
+	python3 debian/firmware/lite-source-receipt.py begin
+	# Build an unsigned development image even if the caller sets KEY_DIR.
+	# Unpack the prebuilt libraries (shipped as a tarball because dpkg-source
+	# excludes *.a by default when building source packages).
+	rm -rf $(TOP_DIR)/debian/lib
+	tar -xzf $(TOP_DIR)/debian/lib.tar.gz -C $(TOP_DIR)/debian/
+	EXTRA_LFLAGS="$(EXTRA_LFLAGS)" \
+	TOP_OUTPUT_DIR=$(TOP_DIR)/output/esos RTT_EXEC_PATH=$(RTT_EXEC_PATH) KEY_DIR= $(TOP_DIR)/build_top.sh
+	python3 debian/firmware/build-receipt.py capture --source-commit "$${K3_PACKAGE_SOURCE_COMMIT:-$$(git rev-parse --verify HEAD)}"
+	python3 debian/firmware/lite-source-receipt.py finish
+
+override_dh_auto_clean:
+	# Clean build artifacts
+	if [ -f $(TOP_DIR)/$(TOP_ESOS_BASE_DEFCONF) ]; then \
+		$(TOP_DIR)/build.sh clean || true; \
+	fi
+	rm -f $(TOP_ESOS_BASE_DEFCONF)
+	rm -f $(TOP_BSP_DIR)/*.itb $(TOP_BSP_DIR)/*.elf $(TOP_BSP_DIR)/*.bin
+	rm -f $(TOP_BSP_DIR)/platform/rt24/*.dtb
+	rm -rf $(TOP_DIR)/output/esos
+	rm -rf $(TOP_DIR)/debian/lib
+	rm -f debian/.esos-lite-build-input.json
+
+# This vendor source is tracked even though its filename resembles a patch
+# backup; dh_clean otherwise removes it from a clean checkout before building.
+override_dh_clean:
+	dh_clean -Xbsp/hk32/hk32f030c8-mini/board/msp/hk32_msp.c.orig
+
+override_dh_auto_test:
+	python3 debian/test-build-identity.py -v
+	python3 debian/firmware/test-build-receipt.py -v
+	python3 debian/firmware/test-lite-source-receipt.py -v
+
+override_dh_makeshlibs:
+	# ESOS is bare-metal firmware; nothing to register as a shared library.
+
+override_dh_shlibdeps:
+	# The .elf payloads are static bare-metal images with no shared-lib deps;
+	# skip scanning so dh does not need a riscv64-linux-gnu-objdump.
+
+override_dh_strip:
+	# ESOS payloads are raw-incbin'd into a signed FIT; bytes must not change.
+	# The .elf.debug sidecars must keep their symbols.
+	# (build_esos.sh already sets DEB_BUILD_OPTIONS=nostrip; this override is
+	# defence-in-depth against direct dpkg-buildpackage invocations.)
+
+override_dh_dwz:
+	# dwz 0.13 does not support gcc-14 DWARF-5 (.debug_line_str) in
+	# riscv64-unknown-elf bare-metal ELFs; skip to avoid exit 25.

@@ -1,0 +1,59 @@
+u-boot-spacemit (1.0.9+git20261029.spacemit9) UNRELEASED; urgency=medium
+
+  * Fix K3 SuperSpeed endpoint burst configuration from the companion
+    descriptor and disable U1/U2 on the affected download port.
+    Backport the DeckLab temporary-loader workaround for issue 7201904046.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 16 Dec 2026 09:45:00 +0800
+
+u-boot-spacemit (1.0.9+git20261029.spacemit8) UNRELEASED; urgency=medium
+
+  * Default the K3 BootInfo FMPV upgrade version to 65541, the version
+    validated by the fwupd all-component upgrade.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Fri, 06 Nov 2026 12:03:12 +0800
+
+u-boot-spacemit (1.0.9+git20261029.spacemit7) UNRELEASED; urgency=medium
+
+  * Generate the K3 BootInfo FMPV version extension during ordinary Debian
+    builds; default to 65540 and preserve the BootROM header and CRC bytes.
+  * Bind the build receipt to the actual extension version and reject unknown
+    tail data, invalid versions and mismatched requested build versions.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 19:30:00 +0800
+
+u-boot-spacemit (1.0.9+git20261029.spacemit6) UNRELEASED; urgency=medium
+
+  * Prepare the SPL 5 build for the next five-component update validation.
+    Keep the functional source unchanged; the numeric running version is
+    supplied explicitly through K3_SPL_RELEASE_VERSION at build time.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 11:35:47 +0800
+
+u-boot-spacemit (1.0.9+git20261029.spacemit5) UNRELEASED; urgency=medium
+
+  * Qualify host build tools and their libraries as native dependencies.
+    Firmware is bare metal; these helpers execute on the package builder,
+    including when it cross compiles a RISC-V capsule test candidate.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 01:30:00 +0800
+
+u-boot-spacemit (1.0.9+git20261029.spacemit4) UNRELEASED; urgency=medium
+
+  * Separate ordinary packages from authenticated Capsule and CAB generation.
+  * Bind build receipts to the actual SPL and U-Boot payloads and source.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 29 Oct 2026 11:00:00 +0800
+
+u-boot-spacemit (1.0.9+git20261021.spacemit3) UNRELEASED; urgency=medium
+
+  * Extend the existing native build with signed SPL and U-Boot FMP capsules
+    and signed CABs, installed in their respective binary packages.
+  * Candidate resource identities do not imply working firmware backends.
+  * Drop unused hart-payload-generator dependency: the K3 target uses the
+    in-tree tools/build_binary_file.py, not the Microchip HSS generator.
+  * Let dh_auto_build honor Debian parallel-build options rather than nproc.
+  * Run upstream image-tool tests, matching Debian's packaging scope, in an
+    isolated directory rather than implicitly launching the Sandbox test farm.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 21 Oct 2026 23:35:00 +0800

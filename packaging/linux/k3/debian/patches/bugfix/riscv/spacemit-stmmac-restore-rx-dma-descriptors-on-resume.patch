@@ -1,0 +1,790 @@
+From: zengyu <yu.zeng@spacemit.com>
+Subject: [PATCH] net: stmmac: restore RX DMA descriptors and XSK pools on resume
+Origin: vendor, https://github.com/spacemit-com/linux-6.18/commit/c7fbdbd4acea656d34bbaf08941aee732c35e2e6
+Upstream-Status: Submitted [https://lists.openwall.net/linux-kernel/2026/11/19/1964]
+
+Debian carries this K3 vendor suspend/resume fix until the vendor base
+or upstream stable carries an equivalent RX restore path; drop it then.
+It requires stmmac-take-ownership-of-saved-rx-state-at-poll-entry.patch.
+
+RX descriptor write-back may overwrite DMA buffer addresses before
+suspend. Simply resetting the RX ring and descriptor ownership on
+resume may hand invalid buffer addresses back to the DMA engine,
+potentially causing memory corruption.
+
+Restore RX DMA buffer addresses before restarting DMA, reuse existing
+RX buffers where possible, and allocate missing buffers as needed.
+Handle unfilled XSK RX descriptors explicitly and restore XSK TX
+pool configuration on resume.
+
+Based on Ding Hui's v8 stmmac suspend/resume fix series, with
+Linux 6.18 compatibility adaptations and additional fixes addressing
+review feedback and related issues.
+
+The saved RX state handling is provided by the preceding commit.
+
+Link: https://lists.openwall.net/linux-kernel/2026/11/19/1964
+Change-Id: I6eb44f7bf4d65bdf54dedad65d18e95714adea93
+---
+diff --git a/drivers/net/ethernet/stmicro/stmmac/descs.h b/drivers/net/ethernet/stmicro/stmmac/descs.h
+index 49d6a8662..ccb15d4fb 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/descs.h
++++ b/drivers/net/ethernet/stmicro/stmmac/descs.h
+@@ -34,7 +34,7 @@
+ #define	RDES0_FRAME_LEN_MASK	GENMASK(29, 16)
+ #define RDES0_FRAME_LEN_SHIFT	16
+ #define	RDES0_DA_FILTER_FAIL	BIT(30)
+-#define	RDES0_OWN		BIT(31)
++#define	RDES0_OWN		((u32)BIT(31)) /* silence sparse */
+ 			/* RDES1 */
+ #define	RDES1_BUFFER1_SIZE_MASK		GENMASK(10, 0)
+ #define	RDES1_BUFFER2_SIZE_MASK		GENMASK(21, 11)
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac1000_dma.c b/drivers/net/ethernet/stmicro/stmmac/dwmac1000_dma.c
+index 118a22406..b1dd070c7 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac1000_dma.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac1000_dma.c
+@@ -286,6 +286,7 @@ const struct stmmac_dma_ops dwmac1000_dma_ops = {
+ 	.dma_rx_mode = dwmac1000_dma_operation_mode_rx,
+ 	.dma_tx_mode = dwmac1000_dma_operation_mode_tx,
+ 	.enable_dma_transmission = dwmac_enable_dma_transmission,
++	.enable_dma_reception = dwmac_enable_dma_reception,
+ 	.enable_dma_irq = dwmac_enable_dma_irq,
+ 	.disable_dma_irq = dwmac_disable_dma_irq,
+ 	.start_tx = dwmac_dma_start_tx,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac100_dma.c b/drivers/net/ethernet/stmicro/stmmac/dwmac100_dma.c
+index 82957db47..2e753ecb9 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac100_dma.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac100_dma.c
+@@ -114,6 +114,7 @@ const struct stmmac_dma_ops dwmac100_dma_ops = {
+ 	.dma_tx_mode = dwmac100_dma_operation_mode_tx,
+ 	.dma_diagnostic_fr = dwmac100_dma_diagnostic_fr,
+ 	.enable_dma_transmission = dwmac_enable_dma_transmission,
++	.enable_dma_reception = dwmac_enable_dma_reception,
+ 	.enable_dma_irq = dwmac_enable_dma_irq,
+ 	.disable_dma_irq = dwmac_disable_dma_irq,
+ 	.start_tx = dwmac_dma_start_tx,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.c b/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.c
+index fada30122..24b38a8f4 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.c
+@@ -193,6 +193,11 @@ static void dwmac4_set_tx_owner(struct dma_desc *p)
+ 	p->des3 |= cpu_to_le32(TDES3_OWN);
+ }
+ 
++static void dwmac4_clear_rx_owner(struct dma_desc *p)
++{
++	p->des3 &= cpu_to_le32(~RDES3_OWN);
++}
++
+ static void dwmac4_set_rx_owner(struct dma_desc *p, int disable_rx_ic)
+ {
+ 	u32 flags = (RDES3_OWN | RDES3_BUFFER1_VALID_ADDR);
+@@ -572,6 +577,7 @@ const struct stmmac_desc_ops dwmac4_desc_ops = {
+ 	.get_tx_owner = dwmac4_get_tx_owner,
+ 	.set_tx_owner = dwmac4_set_tx_owner,
+ 	.set_rx_owner = dwmac4_set_rx_owner,
++	.clear_rx_owner = dwmac4_clear_rx_owner,
+ 	.get_tx_ls = dwmac4_get_tx_ls,
+ 	.get_rx_vlan_tci = dwmac4_wrback_get_rx_vlan_tci,
+ 	.get_rx_vlan_valid = dwmac4_wrback_get_rx_vlan_valid,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.h b/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.h
+index 806555976..69b7905b5 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac4_descs.h
+@@ -142,7 +142,7 @@
+ #define RDES3_INT_ON_COMPLETION_EN	BIT(30)
+ 
+ /* TDS3 use for both format (read and write back) */
+-#define RDES3_OWN			BIT(31)
++#define RDES3_OWN			((u32)BIT(31)) /* silence sparse */
+ 
+ extern const struct stmmac_mode_ops dwmac4_ring_mode_ops;
+ extern const struct stmmac_desc_ops dwmac4_desc_ops;
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac_dma.h b/drivers/net/ethernet/stmicro/stmmac/dwmac_dma.h
+index 5d9c18f5b..98cc7c68f 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac_dma.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac_dma.h
+@@ -178,6 +178,7 @@ static inline u32 dma_chan_base_addr(u32 base, u32 chan)
+ #define NUM_DWMAC4_DMA_REGS	27
+ 
+ void dwmac_enable_dma_transmission(void __iomem *ioaddr, u32 chan);
++void dwmac_enable_dma_reception(void __iomem *ioaddr, u32 chan);
+ void dwmac_enable_dma_irq(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 			  u32 chan, bool rx, bool tx);
+ void dwmac_disable_dma_irq(struct stmmac_priv *priv, void __iomem *ioaddr,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac_lib.c b/drivers/net/ethernet/stmicro/stmmac/dwmac_lib.c
+index 467f1a057..ca696cc13 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac_lib.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac_lib.c
+@@ -33,6 +33,12 @@ void dwmac_enable_dma_transmission(void __iomem *ioaddr, u32 chan)
+ 	writel(1, ioaddr + DMA_CHAN_XMT_POLL_DEMAND(chan));
+ }
+ 
++/* CSR2 resumes RX DMA after descriptor starvation. */
++void dwmac_enable_dma_reception(void __iomem *ioaddr, u32 chan)
++{
++	writel(1, ioaddr + DMA_CHAN_RCV_POLL_DEMAND(chan));
++}
++
+ void dwmac_enable_dma_irq(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 			  u32 chan, bool rx, bool tx)
+ {
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+index 0d408ee17..ef163b02f 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2.h
+@@ -456,7 +456,7 @@
+ #define XGMAC_TDES3_VT			GENMASK(15, 0)
+ #define XGMAC_TDES3_FL			GENMASK(14, 0)
+ #define XGMAC_RDES2_HL			GENMASK(9, 0)
+-#define XGMAC_RDES3_OWN			BIT(31)
++#define XGMAC_RDES3_OWN			((u32)BIT(31)) /* silence sparse */
+ #define XGMAC_RDES3_CTXT		BIT(30)
+ #define XGMAC_RDES3_IOC			BIT(30)
+ #define XGMAC_RDES3_LD			BIT(28)
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_descs.c b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_descs.c
+index a2980482f..663816864 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_descs.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwxgmac2_descs.c
+@@ -55,6 +55,11 @@ static void dwxgmac2_set_tx_owner(struct dma_desc *p)
+ 	p->des3 |= cpu_to_le32(XGMAC_TDES3_OWN);
+ }
+ 
++static void dwxgmac2_clear_rx_owner(struct dma_desc *p)
++{
++	p->des3 &= cpu_to_le32(~XGMAC_RDES3_OWN);
++}
++
+ static void dwxgmac2_set_rx_owner(struct dma_desc *p, int disable_rx_ic)
+ {
+ 	u32 flags = XGMAC_RDES3_OWN;
+@@ -366,6 +371,7 @@ const struct stmmac_desc_ops dwxgmac210_desc_ops = {
+ 	.get_tx_owner = dwxgmac2_get_tx_owner,
+ 	.set_tx_owner = dwxgmac2_set_tx_owner,
+ 	.set_rx_owner = dwxgmac2_set_rx_owner,
++	.clear_rx_owner = dwxgmac2_clear_rx_owner,
+ 	.get_tx_ls = dwxgmac2_get_tx_ls,
+ 	.get_rx_vlan_tci = dwxgmac2_wrback_get_rx_vlan_tci,
+ 	.get_rx_vlan_valid = dwxgmac2_wrback_get_rx_vlan_valid,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/enh_desc.c b/drivers/net/ethernet/stmicro/stmmac/enh_desc.c
+index 937b7a046..4eb624323 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/enh_desc.c
++++ b/drivers/net/ethernet/stmicro/stmmac/enh_desc.c
+@@ -287,6 +287,11 @@ static void enh_desc_set_tx_owner(struct dma_desc *p)
+ 	p->des0 |= cpu_to_le32(ETDES0_OWN);
+ }
+ 
++static void enh_desc_clear_rx_owner(struct dma_desc *p)
++{
++	p->des0 &= cpu_to_le32(~RDES0_OWN);
++}
++
+ static void enh_desc_set_rx_owner(struct dma_desc *p, int disable_rx_ic)
+ {
+ 	p->des0 |= cpu_to_le32(RDES0_OWN);
+@@ -458,6 +463,7 @@ const struct stmmac_desc_ops enh_desc_ops = {
+ 	.get_tx_ls = enh_desc_get_tx_ls,
+ 	.set_tx_owner = enh_desc_set_tx_owner,
+ 	.set_rx_owner = enh_desc_set_rx_owner,
++	.clear_rx_owner = enh_desc_clear_rx_owner,
+ 	.get_rx_frame_len = enh_desc_get_rx_frame_len,
+ 	.rx_extended_status = enh_desc_get_ext_status,
+ 	.enable_tx_timestamp = enh_desc_enable_tx_timestamp,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/hwif.h b/drivers/net/ethernet/stmicro/stmmac/hwif.h
+index 14dbe0685..8fa487073 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/hwif.h
++++ b/drivers/net/ethernet/stmicro/stmmac/hwif.h
+@@ -70,6 +70,7 @@ struct stmmac_desc_ops {
+ 	int (*get_tx_len)(struct dma_desc *p);
+ 	/* Handle extra events on specific interrupts hw dependent */
+ 	void (*set_rx_owner)(struct dma_desc *p, int disable_rx_ic);
++	void (*clear_rx_owner)(struct dma_desc *p);
+ 	/* Get the receive frame size */
+ 	int (*get_rx_frame_len)(struct dma_desc *p, int rx_coe_type);
+ 	/* Return the reception status looking at the RDES1 */
+@@ -134,6 +135,8 @@ struct stmmac_desc_ops {
+ 	stmmac_do_callback(__priv, desc, get_tx_len, __args)
+ #define stmmac_set_rx_owner(__priv, __args...) \
+ 	stmmac_do_void_callback(__priv, desc, set_rx_owner, __args)
++#define stmmac_clear_rx_owner(__priv, __args...) \
++	stmmac_do_void_callback(__priv, desc, clear_rx_owner, __args)
+ #define stmmac_get_rx_frame_len(__priv, __args...) \
+ 	stmmac_do_callback(__priv, desc, get_rx_frame_len, __args)
+ #define stmmac_rx_status(__priv, __args...) \
+@@ -201,6 +204,7 @@ struct stmmac_dma_ops {
+ 	void (*dma_diagnostic_fr)(struct stmmac_extra_stats *x,
+ 				  void __iomem *ioaddr);
+ 	void (*enable_dma_transmission)(void __iomem *ioaddr, u32 chan);
++	void (*enable_dma_reception)(void __iomem *ioaddr, u32 chan);
+ 	void (*enable_dma_irq)(struct stmmac_priv *priv, void __iomem *ioaddr,
+ 			       u32 chan, bool rx, bool tx);
+ 	void (*disable_dma_irq)(struct stmmac_priv *priv, void __iomem *ioaddr,
+@@ -261,6 +265,8 @@ struct stmmac_dma_ops {
+ 	stmmac_do_void_callback(__priv, dma, dma_diagnostic_fr, __args)
+ #define stmmac_enable_dma_transmission(__priv, __args...) \
+ 	stmmac_do_void_callback(__priv, dma, enable_dma_transmission, __args)
++#define stmmac_enable_dma_reception(__priv, __args...) \
++	stmmac_do_void_callback(__priv, dma, enable_dma_reception, __args)
+ #define stmmac_enable_dma_irq(__priv, __args...) \
+ 	stmmac_do_void_callback(__priv, dma, enable_dma_irq, __priv, __args)
+ #define stmmac_disable_dma_irq(__priv, __args...) \
+diff --git a/drivers/net/ethernet/stmicro/stmmac/norm_desc.c b/drivers/net/ethernet/stmicro/stmmac/norm_desc.c
+index 68a7cfcb1..8d63ade2a 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/norm_desc.c
++++ b/drivers/net/ethernet/stmicro/stmmac/norm_desc.c
+@@ -153,6 +153,11 @@ static void ndesc_set_tx_owner(struct dma_desc *p)
+ 	p->des0 |= cpu_to_le32(TDES0_OWN);
+ }
+ 
++static void ndesc_clear_rx_owner(struct dma_desc *p)
++{
++	p->des0 &= cpu_to_le32(~RDES0_OWN);
++}
++
+ static void ndesc_set_rx_owner(struct dma_desc *p, int disable_rx_ic)
+ {
+ 	p->des0 |= cpu_to_le32(RDES0_OWN);
+@@ -308,6 +313,7 @@ const struct stmmac_desc_ops ndesc_ops = {
+ 	.get_tx_ls = ndesc_get_tx_ls,
+ 	.set_tx_owner = ndesc_set_tx_owner,
+ 	.set_rx_owner = ndesc_set_rx_owner,
++	.clear_rx_owner = ndesc_clear_rx_owner,
+ 	.get_rx_frame_len = ndesc_get_rx_frame_len,
+ 	.enable_tx_timestamp = ndesc_enable_tx_timestamp,
+ 	.get_tx_timestamp_status = ndesc_get_tx_timestamp_status,
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac.h b/drivers/net/ethernet/stmicro/stmmac/stmmac.h
+index 7ca5477be..78c7eb2e9 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac.h
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac.h
+@@ -128,6 +128,8 @@ struct stmmac_rx_queue {
+ 	unsigned int cur_rx;
+ 	unsigned int dirty_rx;
+ 	unsigned int buf_alloc_num;
++	/* XSK descriptors waiting for refill, including an empty ring. */
++	unsigned int xsk_rx_pending;
+ 	unsigned int napi_skb_frag_size;
+ 	dma_addr_t dma_rx_phy;
+ 	u32 rx_tail_addr;
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+index 2c327d42f..b49f1326d 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+@@ -310,6 +310,9 @@ static inline u32 stmmac_rx_dirty(struct stmmac_priv *priv, u32 queue)
+ 	struct stmmac_rx_queue *rx_q = &priv->dma_conf.rx_queue[queue];
+ 	u32 dirty;
+ 
++	if (rx_q->xsk_pool)
++		return rx_q->xsk_rx_pending;
++
+ 	if (rx_q->dirty_rx <= rx_q->cur_rx)
+ 		dirty = rx_q->cur_rx - rx_q->dirty_rx;
+ 	else
+@@ -1370,20 +1373,29 @@ static void stmmac_clear_rx_descriptors(struct stmmac_priv *priv,
+ 					u32 queue)
+ {
+ 	struct stmmac_rx_queue *rx_q = &dma_conf->rx_queue[queue];
++	unsigned int buf_sz = dma_conf->dma_buf_sz;
+ 	int i;
+ 
++	if (rx_q->xsk_pool)
++		buf_sz = min_t(unsigned int, buf_sz,
++			       xsk_pool_get_rx_frame_size(rx_q->xsk_pool));
++
+ 	/* Clear the RX descriptors */
+-	for (i = 0; i < dma_conf->dma_rx_size; i++)
+-		if (priv->extend_desc)
+-			stmmac_init_rx_desc(priv, &rx_q->dma_erx[i].basic,
+-					priv->use_riwt, priv->mode,
+-					(i == dma_conf->dma_rx_size - 1),
+-					dma_conf->dma_buf_sz);
+-		else
+-			stmmac_init_rx_desc(priv, &rx_q->dma_rx[i],
+-					priv->use_riwt, priv->mode,
+-					(i == dma_conf->dma_rx_size - 1),
+-					dma_conf->dma_buf_sz);
++	for (i = 0; i < dma_conf->dma_rx_size; i++) {
++		struct dma_desc *p;
++
++		if (priv->extend_desc) {
++			p = &rx_q->dma_erx[i].basic;
++		} else {
++			p = &rx_q->dma_rx[i];
++		}
++		stmmac_init_rx_desc(priv, p, priv->use_riwt, priv->mode,
++				    (i == dma_conf->dma_rx_size - 1), buf_sz);
++
++		/* Only the allocated prefix may be handed to RX DMA. */
++		if (rx_q->xsk_pool && i >= rx_q->buf_alloc_num)
++			stmmac_clear_rx_owner(priv, p);
++	}
+ }
+ 
+ /**
+@@ -1458,7 +1470,7 @@ static int stmmac_init_rx_buffers(struct stmmac_priv *priv,
+ {
+ 	struct stmmac_rx_queue *rx_q = &dma_conf->rx_queue[queue];
+ 	struct stmmac_rx_buffer *buf = &rx_q->buf_pool[i];
+-	gfp_t gfp = (GFP_ATOMIC | __GFP_NOWARN);
++	gfp_t gfp = flags;
+ 
+ 	if (priv->dma_cap.host_dma_width <= 32)
+ 		gfp |= GFP_DMA32;
+@@ -1476,12 +1488,11 @@ static int stmmac_init_rx_buffers(struct stmmac_priv *priv,
+ 			return -ENOMEM;
+ 
+ 		buf->sec_addr = page_pool_get_dma_addr(buf->sec_page);
+-		stmmac_set_desc_sec_addr(priv, p, buf->sec_addr, true);
+-	} else {
+-		buf->sec_page = NULL;
+-		stmmac_set_desc_sec_addr(priv, p, buf->sec_addr, false);
+ 	}
+ 
++	stmmac_set_desc_sec_addr(priv, p, priv->sph ? buf->sec_addr : 0,
++				 priv->sph);
++
+ 	buf->addr = page_pool_get_dma_addr(buf->page) + buf->page_offset;
+ 
+ 	stmmac_set_desc_addr(priv, p, buf->addr);
+@@ -1557,6 +1568,7 @@ static void stmmac_free_tx_buffer(struct stmmac_priv *priv,
+ 
+ 	tx_q->tx_skbuff_dma[i].buf = 0;
+ 	tx_q->tx_skbuff_dma[i].map_as_page = false;
++	tx_q->tx_skbuff_dma[i].buf_type = STMMAC_TXBUF_T_SKB;
+ }
+ 
+ /**
+@@ -1908,16 +1920,137 @@ static void dma_free_tx_skbufs(struct stmmac_priv *priv,
+ }
+ 
+ /**
+- * stmmac_free_tx_skbufs - free TX skb buffers
++ * stmmac_prepare_rx_buffer_zc - restore an XSK RX buffer
+  * @priv: private structure
++ * @rx_q: RX queue
++ * @buf: software buffer slot
++ * @p: descriptor
++ *
++ * Return: 0 if a buffer is available, or -ENOMEM.
+  */
+-static void stmmac_free_tx_skbufs(struct stmmac_priv *priv)
++static int stmmac_prepare_rx_buffer_zc(struct stmmac_priv *priv,
++				       struct stmmac_rx_queue *rx_q,
++				       struct stmmac_rx_buffer *buf,
++				       struct dma_desc *p)
+ {
+-	u32 tx_queue_cnt = priv->plat->tx_queues_to_use;
++	if (!buf->xdp) {
++		buf->xdp = xsk_buff_alloc(rx_q->xsk_pool);
++		if (!buf->xdp)
++			return -ENOMEM;
++	}
++
++	stmmac_set_desc_addr(priv, p, xsk_buff_xdp_get_dma(buf->xdp));
++	stmmac_set_desc_sec_addr(priv, p, 0, false);
++
++	return 0;
++}
++
++/**
++ * stmmac_reinit_rx_descriptors - restore RX descriptors before restarting DMA
++ * @priv: driver private structure
++ * @dma_conf: DMA configuration
++ * @queue: RX queue index
++ *
++ * Restore addresses overwritten by hardware writeback, retaining attached
++ * buffers and allocating missing page_pool buffers with GFP_KERNEL. Keep
++ * descriptors CPU-owned until addresses and chain pointers are restored.
++ *
++ * For XSK, publish only the contiguous populated prefix. The remainder is
++ * left in the refill region, including any buffers already attached there.
++ *
++ * Return: 0 on success, or -ENOMEM if a required page cannot be allocated.
++ */
++static int stmmac_reinit_rx_descriptors(struct stmmac_priv *priv,
++					struct stmmac_dma_conf *dma_conf,
++					u32 queue)
++{
++	struct stmmac_rx_queue *rx_q = &dma_conf->rx_queue[queue];
++	struct dma_desc *p;
++	int i, ret;
++
++	for (i = 0; i < dma_conf->dma_rx_size; i++) {
++		if (priv->extend_desc)
++			memset(&rx_q->dma_erx[i], 0, sizeof(rx_q->dma_erx[i]));
++		else
++			memset(&rx_q->dma_rx[i], 0, sizeof(rx_q->dma_rx[i]));
++	}
++
++	rx_q->buf_alloc_num = 0;
++	for (i = 0; i < dma_conf->dma_rx_size; i++) {
++		struct stmmac_rx_buffer *buf = &rx_q->buf_pool[i];
++
++		p = priv->extend_desc ? &rx_q->dma_erx[i].basic :
++			rx_q->dma_rx + i;
++		if (rx_q->xsk_pool) {
++			ret = stmmac_prepare_rx_buffer_zc(priv, rx_q, buf, p);
++			if (ret)
++				break;
++		} else {
++			ret = stmmac_init_rx_buffers(priv, dma_conf, p, i,
++						     GFP_KERNEL, queue);
++			if (ret)
++				return ret;
++
++		}
++		rx_q->buf_alloc_num++;
++	}
++
++	/* Hardware timestamp writeback may have overwritten chain pointers. */
++	if (priv->mode == STMMAC_CHAIN_MODE) {
++		void *des = priv->extend_desc ? (void *)rx_q->dma_erx :
++			(void *)rx_q->dma_rx;
++
++		stmmac_mode_init(priv, des, rx_q->dma_rx_phy,
++				dma_conf->dma_rx_size, priv->extend_desc);
++	}
++
++	return 0;
++}
++
++/**
++ * stmmac_resume_descriptors - prepare TX and RX rings before restarting DMA
++ * @priv: driver private structure
++ *
++ * Release outstanding TX buffers before initializing each TX ring. Restore
++ * RX buffer addresses before initializing RX descriptors and ownership.
++ *
++ * Return: 0 on success, or a negative errno if RX restoration fails.
++ */
++static int stmmac_resume_descriptors(struct stmmac_priv *priv)
++{
++	struct stmmac_dma_conf *dma_conf = &priv->dma_conf;
+ 	u32 queue;
++	int ret;
+ 
+-	for (queue = 0; queue < tx_queue_cnt; queue++)
+-		dma_free_tx_skbufs(priv, &priv->dma_conf, queue);
++	for (queue = 0; queue < priv->plat->rx_queues_to_use; queue++) {
++		ret = stmmac_reinit_rx_descriptors(priv, dma_conf, queue);
++		if (ret) {
++			netdev_err(priv->dev,
++				   "Failed to restore RX queue %u: %d\\n",
++				   queue, ret);
++			return ret;
++		}
++	}
++
++	for (queue = 0; queue < priv->plat->tx_queues_to_use; queue++) {
++		struct stmmac_tx_queue *tx_q = &dma_conf->tx_queue[queue];
++
++		stmmac_reset_tx_queue(priv, queue);
++		dma_free_tx_skbufs(priv, dma_conf, queue);
++		/* Buffer cleanup may clear the pool; the socket remains bound. */
++		tx_q->xsk_pool = stmmac_get_xsk_pool(priv, queue);
++		stmmac_clear_tx_descriptors(priv, dma_conf, queue);
++	}
++
++	/* Publish RX rings only after all required buffers are ready. */
++	dma_wmb();
++	for (queue = 0; queue < priv->plat->rx_queues_to_use; queue++) {
++		dma_conf->rx_queue[queue].rx_count_frames = 0;
++		stmmac_reset_rx_queue(priv, queue);
++		stmmac_clear_rx_descriptors(priv, dma_conf, queue);
++	}
++
++	return 0;
+ }
+ 
+ /**
+@@ -2775,6 +2908,8 @@ static int stmmac_tx_clean(struct stmmac_priv *priv, int budget, u32 queue,
+ 			}
+ 		}
+ 
++		if (tx_q->tx_skbuff_dma[entry].buf_type == STMMAC_TXBUF_T_XSK_TX)
++			tx_q->tx_skbuff_dma[entry].buf_type = STMMAC_TXBUF_T_SKB;
+ 		stmmac_release_tx_desc(priv, p, priv->mode);
+ 
+ 		entry = STMMAC_GET_ENTRY(entry, priv->dma_conf.dma_tx_size);
+@@ -5156,27 +5291,22 @@ static bool stmmac_rx_refill_zc(struct stmmac_priv *priv, u32 queue, u32 budget)
+ 
+ 	budget = min(budget, stmmac_rx_dirty(priv, queue));
+ 
+-	while (budget-- > 0 && entry != rx_q->cur_rx) {
++	while (budget-- > 0) {
+ 		struct stmmac_rx_buffer *buf = &rx_q->buf_pool[entry];
+-		dma_addr_t dma_addr;
++		struct dma_desc *p;
+ 		bool use_rx_wd;
+ 
+-		if (!buf->xdp) {
+-			buf->xdp = xsk_buff_alloc(rx_q->xsk_pool);
+-			if (!buf->xdp) {
+-				ret = false;
+-				break;
+-			}
+-		}
+-
+ 		if (priv->extend_desc)
+-			rx_desc = (struct dma_desc *)(rx_q->dma_erx + entry);
++			p = &rx_q->dma_erx[entry].basic;
+ 		else
+-			rx_desc = rx_q->dma_rx + entry;
++			p = rx_q->dma_rx + entry;
+ 
+-		dma_addr = xsk_buff_xdp_get_dma(buf->xdp);
+-		stmmac_set_desc_addr(priv, rx_desc, dma_addr);
+-		stmmac_set_desc_sec_addr(priv, rx_desc, 0, false);
++		if (stmmac_prepare_rx_buffer_zc(priv, rx_q, buf, p)) {
++			ret = false;
++			break;
++		}
++		rx_desc = p;
++		rx_q->dirty_rx = entry;
+ 		stmmac_refill_desc3(priv, rx_q, rx_desc);
+ 
+ 		rx_q->rx_count_frames++;
+@@ -5192,14 +5322,19 @@ static bool stmmac_rx_refill_zc(struct stmmac_priv *priv, u32 queue, u32 budget)
+ 		dma_wmb();
+ 		stmmac_set_rx_owner(priv, rx_desc, use_rx_wd);
+ 
++		rx_q->xsk_rx_pending--;
+ 		entry = STMMAC_GET_ENTRY(entry, priv->dma_conf.dma_rx_size);
+ 	}
+ 
+ 	if (rx_desc) {
+ 		rx_q->dirty_rx = entry;
+ 		rx_q->rx_tail_addr = rx_q->dma_rx_phy +
+-				     (rx_q->dirty_rx * sizeof(struct dma_desc));
+-		stmmac_set_rx_tail_ptr(priv, priv->ioaddr, rx_q->rx_tail_addr, queue);
++			(entry ? entry : priv->dma_conf.dma_rx_size) *
++			(priv->extend_desc ? sizeof(struct dma_extended_desc) :
++			 sizeof(struct dma_desc));
++		stmmac_set_rx_tail_ptr(priv, priv->ioaddr,
++				       rx_q->rx_tail_addr, queue);
++		stmmac_enable_dma_reception(priv, priv->ioaddr, queue);
+ 	}
+ 
+ 	return ret;
+@@ -5220,7 +5355,6 @@ static int stmmac_rx_zc(struct stmmac_priv *priv, int limit, u32 queue)
+ 	struct stmmac_rxq_stats *rxq_stats = &priv->xstats.rxq_stats[queue];
+ 	struct stmmac_rx_queue *rx_q = &priv->dma_conf.rx_queue[queue];
+ 	unsigned int count = 0, error = 0, len = 0;
+-	int dirty = stmmac_rx_dirty(priv, queue);
+ 	unsigned int next_entry = rx_q->cur_rx;
+ 	bool in_progress = rx_q->state_saved;
+ 	u32 rx_errors = 0, rx_dropped = 0;
+@@ -5229,6 +5363,13 @@ static int stmmac_rx_zc(struct stmmac_priv *priv, int limit, u32 queue)
+ 	bool failure = false;
+ 	int xdp_status = 0;
+ 
++	if (!limit)
++		return 0;
++
++	if (rx_q->xsk_rx_pending)
++		failure = !stmmac_rx_refill_zc(priv, queue,
++					       rx_q->xsk_rx_pending);
++
+ 	if (netif_msg_rx_status(priv)) {
+ 		void *rx_head;
+ 
+@@ -5263,19 +5404,18 @@ static int stmmac_rx_zc(struct stmmac_priv *priv, int limit, u32 queue)
+ 			error = 0;
+ 			len = 0;
+ 		}
+-read_again:
+-		if (count >= limit)
+-			break;
+-
+ 		buf1_len = 0;
+ 		entry = next_entry;
+ 		buf = &rx_q->buf_pool[entry];
+ 
+-		if (dirty >= STMMAC_RX_FILL_BATCH) {
+-			failure = failure ||
+-				  !stmmac_rx_refill_zc(priv, queue, dirty);
+-			dirty = 0;
+-		}
++		if (!failure &&
++		    rx_q->xsk_rx_pending >= STMMAC_RX_FILL_BATCH)
++			failure = !stmmac_rx_refill_zc(priv, queue,
++					       rx_q->xsk_rx_pending);
++
++		/* A CPU-owned slot in the refill region is not a packet. */
++		if (rx_q->xsk_rx_pending == priv->dma_conf.dma_rx_size)
++			break;
+ 
+ 		if (priv->extend_desc)
+ 			p = (struct dma_desc *)(rx_q->dma_erx + entry);
+@@ -5288,10 +5428,15 @@ read_again:
+ 		if (unlikely(status & dma_own))
+ 			break;
+ 
++		/* An unfilled slot is never a received packet. */
++		if (unlikely(!buf->xdp))
++			break;
++
+ 		/* Prefetch the next RX descriptor */
+ 		rx_q->cur_rx = STMMAC_GET_ENTRY(rx_q->cur_rx,
+ 						priv->dma_conf.dma_rx_size);
+ 		next_entry = rx_q->cur_rx;
++		rx_q->xsk_rx_pending++;
+ 
+ 		if (priv->extend_desc)
+ 			np = (struct dma_desc *)(rx_q->dma_erx + next_entry);
+@@ -5300,38 +5445,26 @@ read_again:
+ 
+ 		prefetch(np);
+ 
+-		/* Ensure a valid XSK buffer before proceed */
+-		if (!buf->xdp)
+-			break;
+-
+ 		in_progress = status & rx_not_ls;
+ 
+ 		if (priv->extend_desc)
+ 			stmmac_rx_extended_status(priv, &priv->xstats,
+ 						  rx_q->dma_erx + entry);
+ 		if (unlikely(status == discard_frame)) {
+-			xsk_buff_free(buf->xdp);
+-			buf->xdp = NULL;
+-			dirty++;
+ 			error = 1;
+ 			if (!priv->hwts_rx_en)
+ 				rx_errors++;
+ 		}
+ 
+-		if (unlikely(error && (status & rx_not_ls)))
+-			goto read_again;
+-		if (unlikely(error)) {
+-			count++;
+-			continue;
+-		}
+-
+-		/* XSK pool expects RX frame 1:1 mapped to XSK buffer */
+-		if (likely(status & rx_not_ls)) {
++		/* XSK supports one buffer per frame. Discard every fragment
++		 * of a split frame, including across NAPI polls.
++		 */
++		if (unlikely(error || in_progress)) {
+ 			xsk_buff_free(buf->xdp);
+ 			buf->xdp = NULL;
+-			dirty++;
++			error = in_progress;
+ 			count++;
+-			goto read_again;
++			continue;
+ 		}
+ 
+ 		ctx = xsk_buff_to_stmmac_ctx(buf->xdp);
+@@ -5372,7 +5505,6 @@ read_again:
+ 		}
+ 
+ 		buf->xdp = NULL;
+-		dirty++;
+ 		count++;
+ 	}
+ 
+@@ -5384,6 +5516,10 @@ read_again:
+ 
+ 	stmmac_finalize_xdp_rx(priv, xdp_status);
+ 
++	if (!failure && rx_q->xsk_rx_pending)
++		failure = !stmmac_rx_refill_zc(priv, queue,
++					       rx_q->xsk_rx_pending);
++
+ 	u64_stats_update_begin(&rxq_stats->napi_syncp);
+ 	u64_stats_add(&rxq_stats->napi.rx_pkt_n, count);
+ 	u64_stats_update_end(&rxq_stats->napi_syncp);
+@@ -5606,6 +5742,7 @@ read_again:
+ 			if (!skb) {
+ 				page_pool_recycle_direct(rx_q->page_pool,
+ 							 buf->page);
++				buf->page = NULL;
+ 				rx_dropped++;
+ 				count++;
+ 				goto drain_data;
+@@ -6773,7 +6910,7 @@ void stmmac_enable_rx_queue(struct stmmac_priv *priv, u32 queue)
+ 	stmmac_set_rx_tail_ptr(priv, priv->ioaddr,
+ 			       rx_q->rx_tail_addr, rx_q->queue_index);
+ 
+-	if (rx_q->xsk_pool && rx_q->buf_alloc_num) {
++	if (rx_q->xsk_pool) {
+ 		buf_size = xsk_pool_get_rx_frame_size(rx_q->xsk_pool);
+ 		stmmac_set_dma_bfsize(priv, priv->ioaddr,
+ 				      buf_size,
+@@ -6928,7 +7065,7 @@ int stmmac_xdp_open(struct net_device *dev)
+ 		stmmac_set_rx_tail_ptr(priv, priv->ioaddr,
+ 				       rx_q->rx_tail_addr, chan);
+ 
+-		if (rx_q->xsk_pool && rx_q->buf_alloc_num) {
++		if (rx_q->xsk_pool) {
+ 			buf_size = xsk_pool_get_rx_frame_size(rx_q->xsk_pool);
+ 			stmmac_set_dma_bfsize(priv, priv->ioaddr,
+ 					      buf_size,
+@@ -7802,6 +7939,14 @@ static void stmmac_reset_rx_queue(struct stmmac_priv *priv, u32 queue)
+ 	rx_q->state_saved = false;
+ 	rx_q->cur_rx = 0;
+ 	rx_q->dirty_rx = 0;
++	rx_q->xsk_rx_pending = 0;
++
++	if (rx_q->xsk_pool) {
++		rx_q->dirty_rx = rx_q->buf_alloc_num %
++			priv->dma_conf.dma_rx_size;
++		rx_q->xsk_rx_pending = priv->dma_conf.dma_rx_size -
++			rx_q->buf_alloc_num;
++	}
+ }
+ 
+ static void stmmac_reset_tx_queue(struct stmmac_priv *priv, u32 queue)
+@@ -7842,6 +7987,7 @@ int stmmac_resume(struct device *dev)
+ {
+ 	struct net_device *ndev = dev_get_drvdata(dev);
+ 	struct stmmac_priv *priv = netdev_priv(ndev);
++	bool serdes_powered_up = false;
+ 	int ret;
+ 
+ 	if (priv->plat->resume) {
+@@ -7878,6 +8024,7 @@ int stmmac_resume(struct device *dev)
+ 
+ 		if (ret < 0)
+ 			return ret;
++		serdes_powered_up = true;
+ 	}
+ 
+ 	rtnl_lock();
+@@ -7889,17 +8036,14 @@ int stmmac_resume(struct device *dev)
+ 
+ 	mutex_lock(&priv->lock);
+ 
+-	stmmac_reset_queues_param(priv);
+-
+-	stmmac_free_tx_skbufs(priv);
+-	stmmac_clear_descriptors(priv, &priv->dma_conf);
++	ret = stmmac_resume_descriptors(priv);
++	if (ret)
++		goto error_unlock;
+ 
+ 	ret = stmmac_hw_setup(ndev);
+ 	if (ret < 0) {
+ 		netdev_err(priv->dev, "%s: Hw setup failed\n", __func__);
+-		mutex_unlock(&priv->lock);
+-		rtnl_unlock();
+-		return ret;
++		goto error_unlock;
+ 	}
+ 
+ 	stmmac_init_timestamping(priv);
+@@ -7929,6 +8073,13 @@ int stmmac_resume(struct device *dev)
+ 	netif_device_attach(ndev);
+ 
+ 	return 0;
++
++error_unlock:
++	mutex_unlock(&priv->lock);
++	rtnl_unlock();
++	if (serdes_powered_up && priv->plat->serdes_powerdown)
++		priv->plat->serdes_powerdown(ndev, priv->plat->bsp_priv);
++	return ret;
+ }
+ EXPORT_SYMBOL_GPL(stmmac_resume);
+ 

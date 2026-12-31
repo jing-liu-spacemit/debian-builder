@@ -1,0 +1,7 @@
+{
+  "name": "vcan",
+  "version_suffix": "+vcan1",
+  "components": ["linux"],
+  "boards": ["k3", "k1"],
+  "maintainer": "Example Maintainer <dev@example.invalid>"
+}

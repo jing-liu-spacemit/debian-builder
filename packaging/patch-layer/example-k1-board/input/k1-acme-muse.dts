@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+// A naming example only. Keep the reference hardware until you have a board schematic.
+#include "k1-x_MUSE-Pi-Pro.dts"
+
+/ {
+	model = "acme k1 muse pi pro";
+};

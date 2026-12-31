@@ -1,0 +1,22 @@
+ESOS source preparation
+=======================
+
+Run build-esos.sh from the verified K3 kit as described in its README.
+The script checks out both pinned repositories, adds the builder's rules
+and restores esos.copyright as debian/copyright in the build copy.
+Use the kit's sources.json to check the two source revisions. The paths
+below apply to an assembled build directory.
+
+For Git-based builds, the build records the ESOS-lite commit and tree before
+and after compilation in output/esos/source-inputs.json and rejects tracked or
+untracked changes. This receipt also binds the resulting FIT checksum. It is
+build evidence, not a signature: run it in a trusted build from fresh clones;
+Git-ignored files are not checked. A source archive without Git metadata is
+marked "unavailable" and is not proof of the ESOS-lite revision. A separate
+verified source archive convention is needed before treating it as locked.
+
+When building an assembled archive without .git, export the exact parent
+commit as K3_PACKAGE_SOURCE_COMMIT before dpkg-buildpackage. build.sh validates
+this 40-character hexadecimal identity and preserves its existing board:hash
+format in each running ESOS image. A missing/invalid identity is a build error,
+not an unknown-but-plausible version. It is not the ESRT numeric release ID.

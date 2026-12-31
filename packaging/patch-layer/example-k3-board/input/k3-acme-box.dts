@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Example: a customer board derived from the SpacemiT K3 Pico-ITX.
+ * Replace the model, compatible and board-specific nodes with your own design.
+ */
+
+#include "k3-pico-itx.dts"
+
+/ {
+	model = "Acme K3 Box";
+	compatible = "acme,k3-box", "spacemit,k3";
+};

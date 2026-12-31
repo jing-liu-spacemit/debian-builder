@@ -1,0 +1,70 @@
+Build the bundled firmware sources
+==================================
+
+Edit the local sources on your own branch. The vendor files identify the original commits.
+
+Use ./builder build-firmware k3 --workspace "$FW_WORK" --component edk2
+from the builder checkout on Debian 13 riscv64. Add --cross on amd64.
+The builder prepares a temporary source copy with packaging/edk2-spacemit/k3/debian/
+and adds edk2-spacemit.copyright from the source kit as debian/copyright.
+
+edk2/ and edk2-platforms/ are tracked directories, including their flattened
+nested dependencies (OpenSSL, mbedTLS, libfdt, OpenSBI, etc.). Keep those top-level
+names: WORKSPACE and PACKAGES_PATH in debian/rules depend on this layout.
+
+If building by hand, follow docs/en/development/firmware_customization.md
+to assemble the same directory and set the version first. From that copy run
+
+  dpkg-buildpackage -b -us -uc -j4
+
+On amd64, install crossbuild-essential-riscv64 as well, and add -a riscv64.
+The build is offline and does not need the source repositories or private
+signing keys. It directly compiles the vendored trees; it does not invoke
+build-authenticated.sh. It produces edk2.itb in the package, with ACPI disabled,
+device-tree boot enabled, and the maintained FMP update drivers enabled.
+Build parallelism follows DEB_BUILD_OPTIONS (set by dpkg-buildpackage -j).
+
+debian/firmware/production-root.pem is the SpacemiT Firmware Capsule Root CA 2026,
+DER SHA-256 50887bc0e87e58ca2068132dfb42f84921d6658215e6afd18b4b11f083a8971d.
+It is the default K3_FMP_CERT and is embedded in every FMP resource, including
+EC. It is a public build input; the private root and signing keys are never part
+of this package. debian/firmware/review-root.pem (DER SHA-256
+dfe48b7188eb82f1af8c270c858d29c83b7e9c7d8cd9b2b01cb9c6109cc26016) is the
+retired internal review root. Firmware built from it accepts only review-signed
+capsules, so the first update to a production-root firmware must itself be
+signed with the review key. Check K3_FMP_VERSION in debian/rules and your build log for the selected version.
+Change the package changelog and firmware version together for a new delivery.
+
+Version 52 links the shared SpacemitFmpProgressLib into all six K3 FMP drivers.
+It uses the upstream BootLogoUpdateProgress implementation to show progress
+after verified flash blocks; it does not add a graphics runtime implementation.
+The package build checks the actual library link inputs and retained executable
+ELF functions, reproduces the stripped ELF and PE conversion, and binds each
+result to the corresponding PE inside the final FIT. Source and build evidence
+are installed alongside the existing trust and EC policy verification report.
+The build-verification directory is excluded from debug optimization and
+compression; the package retains its existing no-strip policy. Its declared
+file hashes therefore remain valid in the binary package.
+Replay maps recorded absolute link inputs to the same relative paths under the
+copied root without editing the original makefiles or response lists. GenFw
+still performs all RISC-V relocations. Its PE comparison permits only a validated
+NB10 input filename and its length to reflect the replay root; all other bytes
+must match, including executable code, relocations and section headers.
+The accepted debug region is the zero-padded non-executable .data tail emitted
+by upstream Elf64Convert.c (DebugRvaAlign and lines 983-1008, 1213-1216,
+2313-2346), not an independently discardable .debug section. Raw file ranges
+and virtual section ranges must not overlap each other or the PE headers;
+the debug tail must not overlap another data directory. The certificate table
+is checked using file offsets rather than virtual addresses.
+Host regression tests check the evidence parser and rejection cases; they do
+not demonstrate the progress display or a successful update on hardware.
+
+The ordinary device-tree package retains the EC updater and the approved
+mains-powered maintenance policy introduced in version 50. The EC updater
+binds only on spacemit,k3-pico-itx and uses the same production Capsule root;
+other boards do not install it. These build settings do not replace physical
+EC update validation. Non-EC FMP drivers, runtime version slots and the early
+firmware-volume alignment fix remain enabled.
+
+Capsule/CAB signing and complete board-image assembly are separate operations.
+Package creation or installation does not flash a board or prove it boots.

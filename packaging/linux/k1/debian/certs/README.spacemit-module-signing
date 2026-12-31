@@ -1,0 +1,19 @@
+SpacemiT K1 · 内核模块签名 / Kernel module signing
+==================================================
+
+spacemit-module-signing.pem 是编入内核的公钥证书。debian/rules.real
+将它复制到构建目录的 output/signing_key.pem。这里只提供公钥证书，
+没有可用于签名的私钥。
+
+本地构建的模块默认不带发行签名。能否加载取决于正在运行的内核
+及其签名策略。允许加载时，内核也可能记录已加载未签名模块。
+若产品要求强制验签，请使用自己的证书和签名流程，并在目标板验证。
+
+spacemit-module-signing.pem is the public certificate embedded in the kernel.
+debian/rules.real copies it to output/signing_key.pem in the build directory.
+The package contains no private key for signing modules.
+
+Locally built modules do not carry a release signature. The running kernel's
+policy determines whether they load. Loading an unsigned module can mark
+the kernel as tainted. If your product requires signed modules, use your
+own certificate and signing process and verify the result on the target board.

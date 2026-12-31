@@ -1,0 +1,101 @@
+Subject: [PATCH] clk: spacemit: retain read-only references for protected K3 clocks
+
+Dropping a firmware-owned gate alone loses the reference to its selected
+parent. Register a read-only critical clock internally so CCF retains the
+parent chain; omit the gate from the OF provider and remove all gate, rate
+and parent mutation callbacks. Do not change unprotected clock behavior.
+
+This is an experimental provider implementation, not an accepted generic
+interpretation of protected-clocks. DT fixup, power/reset ownership and a
+full no-clk_ignore_unused boot still require review and target testing.
+Firmware must leave an observable protected gate enabled before OS entry.
+
+Status: local review candidate for the vendor baseline, not submitted upstream.
+
+--- a/drivers/clk/spacemit/ccu-k3.c
++++ b/drivers/clk/spacemit/ccu-k3.c
+@@ -2073,6 +2073,51 @@
+ 	.num		= ARRAY_SIZE(k3_ccu_apbc2_hws),
+ };
+ 
++static bool spacemit_ccu_is_protected(struct device_node *np, u32 clock_id)
++{
++	u32 id;
++
++	of_property_for_each_u32(np, "protected-clocks", id) {
++		if (id == clock_id)
++			return true;
++	}
++
++	return false;
++}
++
++struct spacemit_ccu_protected_clock {
++	struct clk_init_data init;
++	struct clk_ops ops;
++};
++
++static int spacemit_ccu_prepare_protected(struct device *dev, struct clk_hw *hw)
++{
++	const struct clk_ops *ops = hw->init->ops;
++	struct spacemit_ccu_protected_clock *protected;
++	int enabled;
++
++	/* Firmware must enable its own gate; Linux may only observe it. */
++	if (ops->is_enabled) {
++		enabled = ops->is_enabled(hw);
++		if (enabled <= 0)
++			return enabled < 0 ? enabled : -EIO;
++	}
++
++	protected = devm_kzalloc(dev, sizeof(*protected), GFP_KERNEL);
++	if (!protected)
++		return -ENOMEM;
++
++	protected->init = *hw->init;
++	protected->ops.is_enabled = ops->is_enabled;
++	protected->ops.get_parent = ops->get_parent;
++	protected->ops.recalc_rate = ops->recalc_rate;
++	protected->init.ops = &protected->ops;
++	/* A read-only critical reference holds the selected parent chain too. */
++	protected->init.flags = CLK_IS_CRITICAL | CLK_GET_RATE_NOCACHE;
++	hw->init = &protected->init;
++	return 0;
++}
++
+ static int spacemit_ccu_register(struct device *dev,
+ 				 struct regmap *regmap,
+ 				 struct regmap *lock_regmap,
+@@ -2094,6 +2139,7 @@
+ 		struct clk_hw *hw = data->hws[i];
+ 		struct ccu_common *common;
+ 		const char *name;
++		bool protected;
+ 
+ 		if (!hw) {
+ 			clk_data->hws[i] = ERR_PTR(-ENOENT);
+@@ -2106,6 +2152,14 @@
+ 		common->regmap		= regmap;
+ 		common->lock_regmap	= lock_regmap;
+ 
++		protected = spacemit_ccu_is_protected(dev->of_node, i);
++		if (protected) {
++			ret = spacemit_ccu_prepare_protected(dev, hw);
++			if (ret)
++				return dev_err_probe(dev, ret,
++					"firmware clock %d - %s is unavailable\n", i, name);
++		}
++
+ 		ret = devm_clk_hw_register(dev, hw);
+ 		if (ret) {
+ 			dev_err(dev, "Cannot register clock %d - %s\n",
+@@ -2113,7 +2167,8 @@
+ 			return ret;
+ 		}
+ 
+-		clk_data->hws[i] = hw;
++		/* Keep internal parent links, but deny OF consumers control. */
++		clk_data->hws[i] = protected ? ERR_PTR(-ENOENT) : hw;
+ 	}
+ 
+ 	clk_data->num = data->num;

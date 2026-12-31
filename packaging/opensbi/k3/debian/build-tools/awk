@@ -1,0 +1,4 @@
+#!/bin/sh
+# scripts/carray.sh enumerates associative arrays. Use the same order as
+# the shipped K3 firmware even on hosts where /usr/bin/awk is gawk.
+exec /usr/bin/mawk "$@"

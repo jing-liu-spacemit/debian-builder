@@ -1,0 +1,30 @@
+[base]
+kernel-arch: riscv
+flavours: k1
+featuresets:
+ none
+
+[build]
+image-file: arch/riscv/boot/Image
+vdso: true
+
+[image]
+install-stem: vmlinux
+
+[riscv64_description]
+hardware: 64-bit RISC-V platforms
+hardware-long: 64-bit RISC-V platforms
+
+[k1_description]
+hardware: SpacemiT K1 MUSE-Pi-Pro
+hardware-long: SpacemiT K1 (MUSE-Pi-Pro) systems with the Debian EDK2/EFI boot path
+
+[k1_packages]
+installer: false
+
+[k1_base]
+compiler: gcc-14
+
+[k1_image]
+config-base: arch/riscv/configs/k1_defconfig
+

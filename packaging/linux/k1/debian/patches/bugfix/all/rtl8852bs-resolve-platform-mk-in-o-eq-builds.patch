@@ -1,0 +1,34 @@
+From: Debian BSP Agent <bsp@bianbu.xyz>
+Subject: rtl8852bs: find platform/*.mk when building with O=
+Forwarded: no
+
+kbuild sets $(src) to the object-relative directory and includes the
+module Makefile through $(srctree)/$(src).  This Makefile then uses
+$(DRV_PATH) = $(src) directly inside $(wildcard), which is evaluated
+against the current directory - the object tree for O= builds.  The
+platform sources exist only in the source tree, so no platform/*.mk is
+loaded and CONFIG_PLATFORM_SPACEMIT never adds its flags.  Compilation
+then stops in rtw_byteorder.h ("Must be LITTLE/BIG Endian Host") and
+rtw_ft.h ("field 'ft_event' has incomplete type", since cfg80211.h is
+only included under CONFIG_IOCTL_CFG80211).
+
+Resolve the directory the way kbuild does, only for the platform
+include, so every platform/*.mk is still loaded and the per-platform
+guards continue to select the active one.
+
+diff --git a/drivers/net/wireless/realtek/rtl8852bs/Makefile b/drivers/net/wireless/realtek/rtl8852bs/Makefile
+index 4b657ee8903a..a20933ca1706 100644
+--- a/drivers/net/wireless/realtek/rtl8852bs/Makefile
++++ b/drivers/net/wireless/realtek/rtl8852bs/Makefile
+@@ -810,7 +810,10 @@ endif
+ 
+ ########### PLATFORM OPS  ##########################
+ # Import platform assigned KSRC and CROSS_COMPILE
+-include $(wildcard $(DRV_PATH)/platform/*.mk)
++# kbuild sets $(src) relative to the object tree; with O= the platform
++# sources are only in $(srctree), so resolve the directory like kbuild does.
++DRV_SRC_PATH = $(if $(filter /%,$(src)),$(src),$(srctree)/$(src))
++include $(wildcard $(DRV_SRC_PATH)/platform/*.mk)
+ 
+ # Import platform specific compile options
+ EXTRA_CFLAGS += -I$(src)/platform

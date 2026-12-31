@@ -1,0 +1,17 @@
+{
+  "source": "example-source",
+  "upstream_version": "1.2.3",
+  "debian_revision": "1",
+  "repository": "<源码仓库地址或本地克隆目录>",
+  "branch": "<源码分支>",
+  "commit": "<完整提交>",
+  "additional_sources": [
+    {
+      "name": "example-extra",
+      "prefix": "example-extra",
+      "repository": "<附加源码仓库地址或本地克隆目录>",
+      "branch": "<附加源码分支>",
+      "commit": "<完整提交>"
+    }
+  ]
+}

@@ -1,0 +1,200 @@
+From: Weizhi Li <weizhi.li@spacemit.com>
+Subject: [PATCH] drm: spacemit: serialize AUX transfers and resets
+
+The DRM DPCD helpers hold aux.hw_mutex, but the custom EDID helpers call
+soc_dp_aux_transfer() directly while holding mode_lock instead. Those two
+paths can program the AUX command, address and data registers concurrently.
+The EDID and sink-capability retry paths can also reset AUX in the middle
+of a transfer from userspace.
+
+Use a driver-local mutex for the complete hardware transaction and AUX
+reset, including the PHY power-off and controller initialization sequences
+that directly toggle AUX_RESET. Keep an already-locked reset helper for
+timeout retries, so neither the DRM lock nor the driver's lock is acquired
+recursively. Both existing outer locks precede aux_lock; the protected
+helpers acquire neither outer
+lock. All callers of these helpers run in sleepable context.
+
+Keep replies, error values, transfer retries and the disconnected native
+read timeout bound unchanged. This fixes transaction/reset serialization,
+not the separate controller power, clock, suspend or receiver-response
+questions; those still require hardware validation.
+
+Signed-off-by: Weizhi Li <weizhi.li@spacemit.com>
+---
+
+--- a/drivers/gpu/drm/spacemit/spacemit_inno_dp.c
++++ b/drivers/gpu/drm/spacemit/spacemit_inno_dp.c
+@@ -328,6 +328,8 @@ struct soc_dp_dev {
+ 	bool use_ext_pixel_clock;
+ 	int pixel_clock;
+ 	struct mutex mode_lock;
++	/* Innermost lock: never acquire mode_lock or aux.hw_mutex under it. */
++	struct mutex aux_lock;
+ 	bool suspended;
+ 
+ 	uint32_t ref_clk;
+@@ -595,8 +597,10 @@ static uint32_t soc_dp_aux_get_cmd(struc
+ 	return 0;
+ }
+ 
+-static void soc_dp_aux_hw_reset(struct soc_dp_dev *dp)
++static void soc_dp_aux_hw_reset_locked(struct soc_dp_dev *dp)
+ {
++	lockdep_assert_held(&dp->aux_lock);
++
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_AUX_RESET, 0x1);
+ 	usleep_range(2000, 2500);
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_AUX_RESET, 0x0);
+@@ -604,6 +608,13 @@ static void soc_dp_aux_hw_reset(struct s
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_AUX_REPLY_EVENT_INT_STA, 1);
+ }
+ 
++static void soc_dp_aux_hw_reset(struct soc_dp_dev *dp)
++{
++	mutex_lock(&dp->aux_lock);
++	soc_dp_aux_hw_reset_locked(dp);
++	mutex_unlock(&dp->aux_lock);
++}
++
+ static bool soc_dp_dpcd_caps_valid(const u8 *dpcd)
+ {
+ 	u8 max_bw = dpcd[DP_MAX_LINK_RATE];
+@@ -625,19 +636,20 @@ static bool soc_dp_dpcd_caps_valid(const
+ 	return max_lanes == 1 || max_lanes == 2 || max_lanes == 4;
+ }
+ 
+-static ssize_t soc_dp_aux_transfer(struct drm_dp_aux *aux,
+-				   struct drm_dp_aux_msg *msg)
++static ssize_t soc_dp_aux_transfer_locked(struct soc_dp_dev *dp,
++					  struct drm_dp_aux_msg *msg)
+ {
+ 	int ret, i, retries = 0;
+ 	unsigned long timeout;
+ 
+-	struct soc_dp_dev *dp = container_of(aux, struct soc_dp_dev, aux);
+ 	uint32_t cmd, len, val, status;
+ 	uint32_t data[4] = {0};
+ 	uint8_t *buf = msg->buffer;
+ 	bool is_read = (msg->request & DP_AUX_I2C_READ) ||
+ 		((msg->request & DP_AUX_NATIVE_READ) == DP_AUX_NATIVE_READ);
+ 
++	lockdep_assert_held(&dp->aux_lock);
++
+ 	/* 1. Check message validity */
+ 	if (msg->size > 16)
+ 		return -EINVAL;
+@@ -697,7 +709,7 @@ retry_eio:
+ 		if (msg->request == DP_AUX_NATIVE_READ &&
+ 		    READ_ONCE(dp->connector_status) == connector_status_disconnected &&
+ 		    force != DRM_FORCE_ON && force != DRM_FORCE_ON_DIGITAL) {
+-			soc_dp_aux_hw_reset(dp);
++			soc_dp_aux_hw_reset_locked(dp);
+ 			dev_dbg(dp->dev,
+ 				"AUX native read timeout on disconnected connector, addr: 0x%x, size %zu\n",
+ 				msg->address, msg->size);
+@@ -706,7 +718,7 @@ retry_eio:
+ 
+ 		if (retries < SOC_DP_AUX_MAX_RETRIES) {
+ 			retries++;
+-			soc_dp_aux_hw_reset(dp);
++			soc_dp_aux_hw_reset_locked(dp);
+ 			dev_dbg(dp->dev,
+ 				"AUX timeout retry, cmd: 0x%x, addr: 0x%x, size %zu, retries %d/%d\n",
+ 				cmd, msg->address, msg->size, retries, SOC_DP_AUX_MAX_RETRIES);
+@@ -768,6 +780,24 @@ retry_eio:
+ 	return msg->size;
+ }
+ 
++static ssize_t soc_dp_aux_transfer(struct drm_dp_aux *aux,
++				   struct drm_dp_aux_msg *msg)
++{
++	struct soc_dp_dev *dp = container_of(aux, struct soc_dp_dev, aux);
++	ssize_t ret;
++
++	/*
++	 * Native DRM transfers hold aux.hw_mutex, while the custom EDID path
++	 * calls us directly. Serialize both paths and out-of-band AUX resets
++	 * without recursively taking the DRM lock or the caller's mode_lock.
++	 */
++	mutex_lock(&dp->aux_lock);
++	ret = soc_dp_aux_transfer_locked(dp, msg);
++	mutex_unlock(&dp->aux_lock);
++
++	return ret;
++}
++
+ static void soc_dp_aux_init(struct soc_dp_dev *dp)
+ {
+ 	DRM_INFO("%s() \n", __func__);
+@@ -1488,6 +1518,8 @@ static int soc_dp_phy_power_on(struct so
+ 
+ static int soc_dp_phy_power_off(struct soc_dp_dev *dp)
+ {
++	mutex_lock(&dp->aux_lock);
++
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_VIDEO_STREAM_ENABLE, 0);
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_XMIT_ENABLE, 0);
+ 	mdelay(2);
+@@ -1501,6 +1533,8 @@ static int soc_dp_phy_power_off(struct s
+ 	soc_dp_reg_write_range(dp, SOC_DPTX_AUX_RESET, 0x0);
+ 	mdelay(2);
+ 
++	mutex_unlock(&dp->aux_lock);
++
+ 	return 0;
+ }
+ 
+@@ -2599,7 +2633,7 @@ static int soc_dp_resource_init(struct s
+ 	return 0;
+ }
+ 
+-static int soc_dp_dev_init(struct soc_dp_dev *dp)
++static int soc_dp_dev_init_locked(struct soc_dp_dev *dp)
+ {
+ 	int ret;
+ 	uint32_t m_isel = 0x5, m_mainsel = 0x19;
+@@ -2607,6 +2641,8 @@ static int soc_dp_dev_init(struct soc_dp
+ 	uint32_t tx_mode = 0x1, tx_pre = 0x0;
+ 	uint32_t clk_div = 24 * 1000 / 100;
+ 
++	lockdep_assert_held(&dp->aux_lock);
++
+ 	dp->ref_clk = SOC_DP_REF_CLK_24M;
+ 	dp->color_format = SOC_VIDEO_RGB_8BIT;
+ 
+@@ -2776,6 +2812,18 @@ static int soc_dp_dev_init(struct soc_dp
+ 	return 0;
+ }
+ 
++static int soc_dp_dev_init(struct soc_dp_dev *dp)
++{
++	int ret;
++
++	/* Controller/PHY reinitialization also resets AUX. */
++	mutex_lock(&dp->aux_lock);
++	ret = soc_dp_dev_init_locked(dp);
++	mutex_unlock(&dp->aux_lock);
++
++	return ret;
++}
++
+ static int soc_dp_bind(struct device *dev, struct device *master, void *data)
+ {
+ 	int ret;
+@@ -2795,6 +2843,7 @@ static int soc_dp_bind(struct device *de
+ 	dp->drm = drm;
+ 	dp->connector_status = connector_status_disconnected;
+ 	mutex_init(&dp->mode_lock);
++	mutex_init(&dp->aux_lock);
+ 	dp->suspended = false;
+ 
+ #ifdef CONFIG_SOC_DP_DRIVER_QEMU
+@@ -2997,6 +3046,7 @@ static void soc_dp_unbind(struct device
+ 	drm_connector_cleanup(&dp->connector);
+ 
+ 	mutex_destroy(&dp->mode_lock);
++	mutex_destroy(&dp->aux_lock);
+ 
+ 	if(INVALID_GPIO != dp->gpio_bl)
+ 		gpio_direction_output(dp->gpio_bl, 0);

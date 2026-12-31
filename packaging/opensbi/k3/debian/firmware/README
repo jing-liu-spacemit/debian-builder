@@ -1,0 +1,9 @@
+The Debian package installs the raw OpenSBI firmware. The build records
+the source commit, payload size, digest and configured release version in
+build/firmware-receipt.json. Set K3_OPENSBI_RELEASE_VERSION to the numeric
+version of your firmware. Zero means unknown.
+
+Building or installing this package does not sign an update, run fwupd
+or write flash. For the build steps and update requirements see
+docs/en/development/firmware_customization.md and firmware_updates.md
+in the builder.

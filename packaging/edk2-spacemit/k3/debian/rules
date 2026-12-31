@@ -1,0 +1,103 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+
+# EDK2 build environment
+export WORKSPACE = $(CURDIR)
+export PACKAGES_PATH = $(WORKSPACE)/edk2:$(WORKSPACE)/edk2-platforms
+export GCC5_RISCV64_PREFIX ?= riscv64-linux-gnu-
+export PYTHON_COMMAND = python3
+
+PLATFORM_DSC = Platform/Spacemit/K3/MUSE-Pico/MUSE-Pico.dsc
+BUILD_TARGET = RELEASE
+FIT_OUTPUT = $(WORKSPACE)/fitimage/MUSE-Pico/MUSE-Pico.itb
+
+DEB_VERSION := $(shell dpkg-parsechangelog -S Version)
+BUILD_JOBS = $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),1)
+# Capsules are accepted only when signed under the SpacemiT production capsule
+# root. The review root remains in debian/firmware/ for the one-time transition.
+# Keep the default numeric firmware version aligned with the package revision.
+K3_FMP_VERSION ?= 58
+K3_FMP_CERT ?= $(CURDIR)/debian/firmware/production-root.pem
+# Product firmware opens EC maintenance (decided 2026-11-08).  Power approval
+# is a build-time statement, not a live power check: it holds for the mains-
+# powered Pico-ITX, the only board the runtime compatible gate binds the EC
+# updater to.  A battery-powered product must replace it with a real policy.
+K3_EC_MAINTENANCE_ENABLE ?= TRUE
+K3_EC_POWER_APPROVED ?= TRUE
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+# BaseTools does not use autotools. Replacing vendored config.guess/config.sub
+# needlessly changes the source snapshot during a normal package build.
+override_dh_update_autotools_config:
+
+override_dh_auto_build:
+	python3 debian/firmware/prepare-trust.py $(K3_FMP_CERT) debian/.firmware/platform-trust.inc
+	bash -c "source edk2/edksetup.sh && make -C edk2/BaseTools -j$(BUILD_JOBS)"
+	bash -c "source edk2/edksetup.sh && build -a RISCV64 \
+		-p $(PLATFORM_DSC) -t GCC5 -b $(BUILD_TARGET) -n $(BUILD_JOBS) \
+		-D ACPI_ENABLE=FALSE -D K3_FMP_ENABLE=TRUE -D EC_FMP_ENABLE=TRUE \
+		-D K3_FMP_VERSION=$(K3_FMP_VERSION) -D K3_FMP_LOWEST_VERSION=1 \
+		-D K3_FMP_CERT_INCLUDE=$(CURDIR)/debian/.firmware/platform-trust.inc \
+		-D EC_FMP_CERT_INCLUDE=$(CURDIR)/debian/.firmware/platform-trust.inc \
+		-D EC_FMP_MAINTENANCE_ENABLE=$(K3_EC_MAINTENANCE_ENABLE) \
+		-D EC_FMP_POWER_APPROVED=$(K3_EC_POWER_APPROVED) \
+		-D PLATFORM_VERSION=$(DEB_VERSION)"
+	cp $(FIT_OUTPUT) $(WORKSPACE)/edk2.itb
+
+override_dh_auto_install:
+	install -d debian/edk2-spacemit/usr/share/doc/edk2-spacemit/build-verification
+	cp -a debian/.firmware/k3-build-evidence/. debian/edk2-spacemit/usr/share/doc/edk2-spacemit/build-verification/
+
+override_dh_auto_test:
+	python3 debian/firmware/test-boot-option-allocation.py --edk2 $(CURDIR)/edk2
+	python3 debian/firmware/test-platform-boot-options.py --edk2 $(CURDIR)/edk2 --platforms $(CURDIR)/edk2-platforms
+	python3 debian/firmware/test-fv-alignment.py --edk2 $(CURDIR)/edk2 \
+		--ffs Build/MUSE-Pico/RELEASE_GCC5/FV/Ffs/91DA8A5D-2469-49C0-8E37-CA55B92F03E6FVMAIN_COMPACT/91DA8A5D-2469-49C0-8E37-CA55B92F03E6.ffs
+	python3 debian/firmware/test-k3-progress-link-evidence.py
+	EDK2_SOURCE=$(CURDIR)/edk2 python3 -m unittest discover -s edk2-platforms/Silicon/Spacemit/Library/SpacemitFmpProgressLib/Tests -p 'test_spacemit_fmp_progress.py'
+	python3 -m unittest discover -s edk2-platforms/Silicon/Spacemit/Library/K3FmpDeviceLib/Tests -p 'test_k3_progress_titles.py'
+	python3 -m unittest discover -s edk2-platforms/Silicon/Spacemit/K3/Library/EcFmpDeviceLib/Tests -p 'test_ec_fmp_progress.py'
+	python3 debian/firmware/verify-k3-build.py --root $(CURDIR) \
+		--certificate $(K3_FMP_CERT) --version $(K3_FMP_VERSION) \
+		--maintenance $(K3_EC_MAINTENANCE_ENABLE) --power $(K3_EC_POWER_APPROVED) \
+		--output $(CURDIR)/debian/.firmware/k3-build-verification.json \
+		--export $(CURDIR)/debian/.firmware/k3-build-evidence
+
+override_dh_auto_clean:
+	rm -rf debian/.firmware
+	rm -rf $(WORKSPACE)/Build
+	rm -rf $(WORKSPACE)/fitimage
+	rm -f $(WORKSPACE)/edk2.itb
+	rm -rf $(WORKSPACE)/Conf/.cache
+# edksetup.sh resolves CONF_PATH to $(WORKSPACE)/edk2/Conf (BuildEnv walks
+# PACKAGES_PATH looking for a Conf directory when $(WORKSPACE)/Conf is absent),
+# so the real build residue lives there.  edk2/Conf/.gitignore contains "*",
+# which keeps it out of git status, but dpkg-source would still pack it into
+# the native source tarball.
+	rm -rf $(WORKSPACE)/edk2/Conf/.cache
+	rm -f $(WORKSPACE)/edk2/Conf/.AutoGenIdFile.txt
+	rm -f $(WORKSPACE)/edk2/Conf/BuildEnv.sh
+	rm -f $(WORKSPACE)/edk2/Conf/build_rule.txt
+	rm -f $(WORKSPACE)/edk2/Conf/target.txt
+	rm -f $(WORKSPACE)/edk2/Conf/tools_def.txt
+# BaseTools' clean removes *.pyc but leaves the __pycache__ directories behind.
+# Empty directories are invisible to git yet tar records them, so they would
+# show up in the source tarball.
+	find $(WORKSPACE)/edk2 -type d -name __pycache__ -empty -delete
+	$(MAKE) -C edk2/BaseTools clean 2>/dev/null || true
+
+override_dh_dwz:
+	dh_dwz -Xbuild-verification/
+
+override_dh_strip:
+# Retain the existing no-strip policy for the installed firmware and evidence.
+
+override_dh_compress:
+	dh_compress -Xbuild-verification/
+
+override_dh_shlibdeps:

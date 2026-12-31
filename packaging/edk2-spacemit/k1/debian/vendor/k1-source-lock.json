@@ -1,0 +1,141 @@
+{
+  "components": {
+    "edk2": {
+      "archive_bytes": 121579520,
+      "archive_sha256": "17dca10ceeb3cc2d24445574f2e5cb1b7ed9c0899f39592992a59053b58f9561",
+      "commit": "7f4148291c24464013be2e4ed4a6de207c3190b7",
+      "materialized_tree_sha256": "04622a84736f656e839fc2e2deaa12eb7c4e73049c1ca64fe8b60b8560d1afb0",
+      "repository": "edk2/",
+      "upstream_tree": "37e7dd02fc7d1acd88d41377632be1966178abca"
+    },
+    "edk2-platforms": {
+      "archive_bytes": 77322240,
+      "archive_sha256": "592841a3e0d0ca646f4f5a5edfcaf941ab39e3b7384502d7f4b045135052e6f1",
+      "commit": "629c1b06241e4f167ce00319f64402b2d375e5e6",
+      "materialized_tree_sha256": "69a9d9b995f05c856fbefc3cb9364edb992992d62d8b69331077ce34c13edd68",
+      "repository": "edk2-platforms/",
+      "upstream_tree": "a9b751848a0faa28650d4c87d780f635ea5b3ce8"
+    }
+  },
+  "schema_version": 1,
+  "scope": "k1_committed_vendor_source",
+  "submodules": [
+    {
+      "archive_bytes": 51943424,
+      "archive_sha256": "270f4b4a4b41809069faa4e7fb763002d38618764695994f691565bd3b55d5d8",
+      "commit": "f4153a09f87cbb9c826d8fc12c74642bb2d879ea",
+      "component": "edk2",
+      "materialized_tree_sha256": "84c1c075e72c4433d505ea5b9806f0ed8019b416c86e541263bcc85f05610310",
+      "path": "BaseTools/Source/C/BrotliCompress/brotli",
+      "repository": "edk2/BaseTools/Source/C/BrotliCompress/brotli/"
+    },
+    {
+      "archive_bytes": 32565248,
+      "archive_sha256": "4282ab1880c54eb033af3f1f78de403580e621f1745346b4703ff3f60cd3c96a",
+      "commit": "8c89224991adff88d53cd380f42a2baa36f91454",
+      "component": "edk2",
+      "materialized_tree_sha256": "004daa59a0f1305ab656365d02f9bd2bbc474d98e2bf91df6766f15d785c6fa6",
+      "path": "CryptoPkg/Library/MbedTlsLib/mbedtls",
+      "repository": "edk2/CryptoPkg/Library/MbedTlsLib/mbedtls/"
+    },
+    {
+      "archive_bytes": 70451200,
+      "archive_sha256": "3344372bd5bf186ac4a35a51d0ce22e7fd23ede2058c284f0c7b882aadfea39c",
+      "commit": "98acb6b02839c609ef5b837794e08d906d965335",
+      "component": "edk2",
+      "materialized_tree_sha256": "9954572cff01455741edcd51fb35298bdc6a1d0c2372b67ad0b61a0228289f1c",
+      "path": "CryptoPkg/Library/OpensslLib/openssl",
+      "repository": "edk2/CryptoPkg/Library/OpensslLib/openssl/"
+    },
+    {
+      "archive_bytes": 51943424,
+      "archive_sha256": "270f4b4a4b41809069faa4e7fb763002d38618764695994f691565bd3b55d5d8",
+      "commit": "f4153a09f87cbb9c826d8fc12c74642bb2d879ea",
+      "component": "edk2",
+      "materialized_tree_sha256": "84c1c075e72c4433d505ea5b9806f0ed8019b416c86e541263bcc85f05610310",
+      "path": "MdeModulePkg/Library/BrotliCustomDecompressLib/brotli",
+      "repository": "edk2/MdeModulePkg/Library/BrotliCustomDecompressLib/brotli/"
+    },
+    {
+      "archive_bytes": 3088384,
+      "archive_sha256": "b8329a1c1372a25c18b57e3ca5e6f5314958bc2e2ac33274fa5d1f85676f2a70",
+      "commit": "abfc8ff81df4067f309032467785e06975678f0d",
+      "component": "edk2",
+      "materialized_tree_sha256": "b8d9de51ac18883980f5792ec4a4327567504fc7e616896fee35e3c2075f308d",
+      "path": "MdeModulePkg/Universal/RegularExpressionDxe/oniguruma",
+      "repository": "edk2/MdeModulePkg/Universal/RegularExpressionDxe/oniguruma/"
+    },
+    {
+      "archive_bytes": 241664,
+      "archive_sha256": "e17be172357ce420ca83cb02ab680e0d7d42357d53684e5b7f3805e283db2794",
+      "commit": "cfff805481bdea27f900c32698171286542b8d3c",
+      "component": "edk2",
+      "materialized_tree_sha256": "3c8649c382379a0e15f401e064320bb9afe0cb8f060a5a23ee940c22f61ea069",
+      "path": "MdePkg/Library/BaseFdtLib/libfdt",
+      "repository": "edk2/MdePkg/Library/BaseFdtLib/libfdt/"
+    },
+    {
+      "archive_bytes": 1534976,
+      "archive_sha256": "84009f392a99d937eda14a84e975aa293e8155ef09dc1009ec8b81b6451467fd",
+      "commit": "370b5944c046bab043dd8b133727b2135af7747a",
+      "component": "edk2",
+      "materialized_tree_sha256": "fc21abdfff81ac1d1cf919d757d9efa93637d5e932d3b935733a7340d9ac17e9",
+      "path": "MdePkg/Library/MipiSysTLib/mipisyst",
+      "repository": "edk2/MdePkg/Library/MipiSysTLib/mipisyst/"
+    },
+    {
+      "archive_bytes": 1074176,
+      "archive_sha256": "a75cf228ada27c22c2d49132e28a4f1f64bc009d9cb35d654001d50953eac641",
+      "commit": "e9ebfa7e77a6bee77df44e096b100e7131044059",
+      "component": "edk2",
+      "materialized_tree_sha256": "3490eb9378bee9909711269098253b3b5e96c16042e6cfeb30869a199b59c314",
+      "path": "RedfishPkg/Library/JsonLib/jansson",
+      "repository": "edk2/RedfishPkg/Library/JsonLib/jansson/"
+    },
+    {
+      "archive_bytes": 14951936,
+      "archive_sha256": "08dc545905a4dd68b9f4779d749b7b95327790f868096eb77ed71c725dbf6ffe",
+      "commit": "98ef964e1e9a0c39c7efb67143d3a13a819432e0",
+      "component": "edk2",
+      "materialized_tree_sha256": "8f0f6a293fe9a5fc68995118fc07872e78c09bd79ca9ca80848db728e8e86974",
+      "path": "SecurityPkg/DeviceSecurity/SpdmLib/libspdm",
+      "repository": "edk2/SecurityPkg/DeviceSecurity/SpdmLib/libspdm/"
+    },
+    {
+      "archive_bytes": 594944,
+      "archive_sha256": "55f84228f661aaf3bd84d374fa420bf943194d4fa430cdaf1315955a4aef844d",
+      "commit": "1cc9cde3448cdd2e000886a26acf1caac2db7cf1",
+      "component": "edk2",
+      "materialized_tree_sha256": "b6a73493f267bd9c3a650e304a114f0d2c31fa43ffc902b0a60c89861cc78156",
+      "path": "UnitTestFrameworkPkg/Library/CmockaLib/cmocka",
+      "repository": "edk2/UnitTestFrameworkPkg/Library/CmockaLib/cmocka/"
+    },
+    {
+      "archive_bytes": 4150784,
+      "archive_sha256": "de13fb8b0058a6fbf4e445507a723476f823ec3af8ec7a3731b239aa3c7eafd6",
+      "commit": "86add13493e5c881d7e4ba77fb91c1f57752b3a4",
+      "component": "edk2",
+      "materialized_tree_sha256": "5df6de9333a5938f747fa20b31333c2864989f23920ad9df69858861e3734ac1",
+      "path": "UnitTestFrameworkPkg/Library/GoogleTestLib/googletest",
+      "repository": "edk2/UnitTestFrameworkPkg/Library/GoogleTestLib/googletest/"
+    },
+    {
+      "archive_bytes": 77824,
+      "archive_sha256": "8ff1313410452a3a8d761967be325b82360562408c68505adf6364446795dfc4",
+      "commit": "83d4e1ebef3588fae48b69a7352cc21801cb70bc",
+      "component": "edk2",
+      "materialized_tree_sha256": "fc7d7cb6dc543edbe4231c26331c6b249b1908e345c96cb33a842e2ab8974784",
+      "path": "UnitTestFrameworkPkg/Library/SubhookLib/subhook",
+      "repository": "edk2/UnitTestFrameworkPkg/Library/SubhookLib/subhook/"
+    },
+    {
+      "archive_bytes": 1062400,
+      "archive_sha256": "05e0253f4817bcd09e1321676e3bfac5ebd04a6e49527e9929cfb14c7ca8ed44",
+      "commit": "a731c7e36988c3308e1978ecde491f2f6182d490",
+      "component": "edk2-platforms",
+      "materialized_tree_sha256": "ee274c561718846fc143ad9f56d6c56ce7057d80b634f91f20e6eaadfec5092f",
+      "path": "Silicon/RISC-V/ProcessorPkg/Library/RiscVOpensbiLib/opensbi",
+      "repository": "edk2-platforms/Silicon/RISC-V/ProcessorPkg/Library/RiscVOpensbiLib/opensbi/"
+    }
+  ]
+}

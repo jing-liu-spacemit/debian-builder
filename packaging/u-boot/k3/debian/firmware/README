@@ -1,0 +1,20 @@
+The Debian package contains the first-stage boot loader (FSBL) and U-Boot
+image. The build records the source commit and the version of the secondary
+program loader (SPL). It checks that the packaged files contain the built
+binaries. Set K3_SPL_RELEASE_VERSION for the SPL and K3_BOOTINFO_RELEASE_VERSION
+for BootInfo. For a source archive without Git history, supply its full commit
+as K3_PACKAGE_SOURCE_COMMIT.
+
+The flashing tool uses u-boot.itb temporarily. Never write it to the EDK2
+slot. Packaging does not sign updates or flash hardware. For the update
+identity, use the resources reported by the running board. See the firmware
+update guide under docs/en/development/firmware_updates.md in the builder.
+
+Package tests use upstream test/image/test-imagetools.sh with this build's
+mkimage and dumpimage. Run the tests with bash -e and link the sandbox/
+paths in the temporary test directory to the built tools. This follows the
+image-tool tests in Debian's u-boot 2025.01-3+deb13u1 debian/rules:
+https://deb.debian.org/debian/pool/main/u/u-boot/u-boot_2025.01-3+deb13u1.debian.tar.xz
+
+These tests cover image tools. They do not run the full sandbox suite
+(which needs compatible Python and libfdt tools) or boot a board.

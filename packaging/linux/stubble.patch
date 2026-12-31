@@ -1,0 +1,87 @@
+--- a/debian/lib/stubble/devicetree.c
++++ b/debian/lib/stubble/devicetree.c
+@@ -25,22 +25,47 @@
+         return state->pages * EFI_PAGE_SIZE;
+ }
+ 
++static EFI_STATUS call_devicetree_fixup(
++                DT_FIXUP_PROTOCOL *modern,
++                EFI_DT_FIXUP_PROTOCOL *legacy,
++                void *dtb,
++                size_t *size) {
++        if (modern)
++                return modern->Fixup(modern, dtb, size);
++        return legacy->Fixup(legacy, dtb, size, EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY);
++}
++
+ static EFI_STATUS devicetree_fixup(struct devicetree_state *state, size_t len) {
+-        EFI_DT_FIXUP_PROTOCOL *fixup;
++        DT_FIXUP_PROTOCOL *modern = NULL;
++        EFI_DT_FIXUP_PROTOCOL *legacy = NULL;
+         size_t size;
+         EFI_STATUS err;
+ 
+         assert(state);
+ 
+-        err = BS->LocateProtocol(MAKE_GUID_PTR(EFI_DT_FIXUP_PROTOCOL), NULL, (void **) &fixup);
+-        /* Skip fixup if we cannot locate device tree fixup protocol */
++        err = BS->LocateProtocol(MAKE_GUID_PTR(DT_FIXUP_PROTOCOL), NULL, (void **) &modern);
++        if (err == EFI_NOT_FOUND) {
++                err = BS->LocateProtocol(MAKE_GUID_PTR(EFI_DT_FIXUP_PROTOCOL), NULL, (void **) &legacy);
++                if (err == EFI_NOT_FOUND)
++                        return EFI_SUCCESS;
++        }
+         if (err != EFI_SUCCESS)
+-                return EFI_SUCCESS;
++                return err;
++        if ((modern && (modern->Revision < DT_FIXUP_PROTOCOL_REVISION || !modern->Fixup)) ||
++            (legacy && (legacy->Revision < EFI_DT_FIXUP_PROTOCOL_REVISION || !legacy->Fixup)))
++                return EFI_UNSUPPORTED;
++        if (!modern && !legacy)
++                return EFI_UNSUPPORTED;
+ 
+         size = devicetree_allocated(state);
+-        err = fixup->Fixup(fixup, PHYSICAL_ADDRESS_TO_POINTER(state->addr), &size,
+-                           EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY);
+-        if (err == EFI_BUFFER_TOO_SMALL) {
++        err = call_devicetree_fixup(modern, legacy, PHYSICAL_ADDRESS_TO_POINTER(state->addr), &size);
++        if (err != EFI_BUFFER_TOO_SMALL)
++                return err;
++        if (size <= devicetree_allocated(state) || size < len)
++                return EFI_INVALID_PARAMETER;
++        /* An existing modern implementation must not be retried through the
++         * legacy ABI after failure: the two interfaces have different duties. */
++        {
+                 EFI_PHYSICAL_ADDRESS oldaddr = state->addr;
+                 size_t oldpages = state->pages;
+                 void *oldptr = PHYSICAL_ADDRESS_TO_POINTER(state->addr);
+@@ -55,8 +80,7 @@
+                         return err;
+ 
+                 size = devicetree_allocated(state);
+-                err = fixup->Fixup(fixup, PHYSICAL_ADDRESS_TO_POINTER(state->addr), &size,
+-                                   EFI_DT_APPLY_FIXUPS | EFI_DT_RESERVE_MEMORY);
++                err = call_devicetree_fixup(modern, legacy, PHYSICAL_ADDRESS_TO_POINTER(state->addr), &size);
+         }
+ 
+         return err;
+--- a/debian/lib/stubble/include/proto/dt-fixup.h
++++ b/debian/lib/stubble/include/proto/dt-fixup.h
+@@ -10,6 +10,17 @@
+ 
+ #define EFI_DT_FIXUP_PROTOCOL_REVISION 0x00010000
+ 
++/* The current protocol has a different GUID and no flags argument. */
++#define DT_FIXUP_PROTOCOL_GUID \
++        GUID_DEF(0x60ed6ba9, 0xdfef, 0x4799, 0xac, 0x7b, 0x75, 0xe0, 0xf8, 0x33, 0x45, 0x6c)
++#define DT_FIXUP_PROTOCOL_REVISION 0x00010000
++
++typedef struct DT_FIXUP_PROTOCOL DT_FIXUP_PROTOCOL;
++struct DT_FIXUP_PROTOCOL {
++        uint64_t Revision;
++        EFI_STATUS (EFIAPI *Fixup)(DT_FIXUP_PROTOCOL *This, void *Fdt, size_t *BufferSize);
++};
++
+ /* Add nodes and update properties */
+ #define EFI_DT_APPLY_FIXUPS 0x00000001
+ 

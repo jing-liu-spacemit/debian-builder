@@ -1,0 +1,88 @@
+Description: riscv: dmi: Add SMBIOS/DMI support
+ Backport of the upstream RISC-V DMI support so Linux reads the SMBIOS 3.0
+ table that the K1 EDK2 already publishes. Without it there is no
+ /sys/class/dmi/id, and fwupd refuses capsule updates with "no vendor ID"
+ because the CAB metadata requires DMI:SPACEMIT.
+Origin: upstream, https://git.kernel.org/linus/d6ecd188937fcddeffb37efc61b67a56809b266a
+Applied-Upstream: 6.11
+Last-Update: 2026-11-06
+---
+ arch/riscv/Kconfig                   | 11 +++++++++++
+ arch/riscv/include/asm/dmi.h         | 24 ++++++++++++++++++++++++
+ drivers/firmware/efi/riscv-runtime.c | 13 +++++++++++++
+ 3 files changed, 48 insertions(+)
+ create mode 100644 arch/riscv/include/asm/dmi.h
+
+diff --git a/arch/riscv/Kconfig b/arch/riscv/Kconfig
+index b94176e25be181..0a9f731bd1dfba 100644
+--- a/arch/riscv/Kconfig
++++ b/arch/riscv/Kconfig
+@@ -967,6 +967,17 @@ config EFI
+ 	  allow the kernel to be booted as an EFI application. This
+ 	  is only useful on systems that have UEFI firmware.
+ 
++config DMI
++	bool "Enable support for SMBIOS (DMI) tables"
++	depends on EFI
++	default y
++	help
++	  This enables SMBIOS/DMI feature for systems.
++
++	  This option is only useful on systems that have UEFI firmware.
++	  However, even with this option, the resultant kernel should
++	  continue to boot on existing non-UEFI platforms.
++
+ config CC_HAVE_STACKPROTECTOR_TLS
+ 	def_bool $(cc-option,-mstack-protector-guard=tls -mstack-protector-guard-reg=tp -mstack-protector-guard-offset=0)
+ 
+diff --git a/arch/riscv/include/asm/dmi.h b/arch/riscv/include/asm/dmi.h
+new file mode 100644
+index 00000000000000..ca7cce557ef7d8
+--- /dev/null
++++ b/arch/riscv/include/asm/dmi.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (C) 2024 Intel Corporation
++ *
++ * based on arch/arm64/include/asm/dmi.h
++ *
++ * This file is subject to the terms and conditions of the GNU General Public
++ * License.  See the file "COPYING" in the main directory of this archive
++ * for more details.
++ */
++
++#ifndef __ASM_DMI_H
++#define __ASM_DMI_H
++
++#include <linux/io.h>
++#include <linux/slab.h>
++
++#define dmi_early_remap(x, l)		memremap(x, l, MEMREMAP_WB)
++#define dmi_early_unmap(x, l)		memunmap(x)
++#define dmi_remap(x, l)			memremap(x, l, MEMREMAP_WB)
++#define dmi_unmap(x)			memunmap(x)
++#define dmi_alloc(l)			kzalloc(l, GFP_KERNEL)
++
++#endif
+diff --git a/drivers/firmware/efi/riscv-runtime.c b/drivers/firmware/efi/riscv-runtime.c
+index 01f0f90ea41831..fa71cd89812030 100644
+--- a/drivers/firmware/efi/riscv-runtime.c
++++ b/drivers/firmware/efi/riscv-runtime.c
+@@ -152,3 +152,16 @@ void arch_efi_call_virt_teardown(void)
+ {
+ 	efi_virtmap_unload();
+ }
++
++static int __init riscv_dmi_init(void)
++{
++	/*
++	 * On riscv, DMI depends on UEFI, and dmi_setup() needs to
++	 * be called early because dmi_id_init(), which is an arch_initcall
++	 * itself, depends on dmi_scan_machine() having been called already.
++	 */
++	dmi_setup();
++
++	return 0;
++}
++core_initcall(riscv_dmi_init);

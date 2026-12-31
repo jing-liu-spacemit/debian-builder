@@ -1,119 +1,27 @@
-[中文](./README_CN.md)
+[简体中文](README_CN.md)
 
-# Introduction
-This project provides a one-click script to build SpacemiT K1 Debian 13 images that are ready to use out of the box. Currently supports building GNOME, XFCE and Minimal images.
+# Customize Debian 13 for K3 and K1
 
-> ❗ ❗ ❗ **Note: The current main branch is only applicable to the Spacemit K1 platform. To support the Spacemit K3 platform, please switch to the `k3-main` branch.**
+Use `./builder` on your computer to build kernel packages, system images or boot firmware. If the board already boots, you can usually keep its firmware when adding an app or a driver.
 
-# GNOME Image
+## Try a preview
 
+Open Bash in this repository on Debian 13 with Git and Python 3 installed. To get a fresh copy, [clone the builder and check its version](docs/en/development/development_environment.md).
 
-https://github.com/user-attachments/assets/53808a85-537f-4502-a669-539c963ae0e9
-
-
-## Features
-- Pre-installed native GNOME desktop with GPU support
-- Pre-installed Chromium browser with hardware video decoding support
-- Pre-installed common toolkits: vim, ssh, iproute2, wget
-- Pre-configured [SpacemiT K1 Debian software sources](http://archive.spacemit.com/debian/)
-- Wi-Fi and Ethernet support
-
-## Features Not Yet Adapted
-- FFmpeg and GStreamer frameworks
-- Video applications
-- Camera applications
-- Serial Bluetooth, such as rtl8852bs
-
-# XFCE Image
-
-
-https://github.com/user-attachments/assets/74c713ce-ddd6-481e-bc52-27d0fdc78ed1
-
-
-## Features
-- Pre-installed native XFCE desktop (GPU is not supported yet)
-- Pre-installed Chromium browser with hardware video decoding support
-- Pre-installed common toolkits: vim, ssh, iproute2, wget
-- Pre-configured [SpacemiT K1 Debian software sources](http://archive.spacemit.com/debian/)
-- Wi-Fi and Ethernet support
-
-## Features Not Yet Adapted
-- FFmpeg and GStreamer frameworks
-- Video applications
-- Camera applications
-- Serial Bluetooth, such as rtl8852bs
-
-# Supported Hardware
-- MUSE Pi pro
-- MUSE Book
-- BPI-F3
-- Milk-V Jupiter (Not Tested)
-- LicheePi 3A (Not Tested)
-
-# Image Download
-- Official: [Link](https://archive.spacemit.com/image/k1/version/debian/)
-- Baidu Cloud: [Link](https://pan.baidu.com/s/1nbe5FYEtilqTcBHfFoM-Nw?pwd=vezm) (Extraction code: vezm)
-- Google Drive: [Link](https://drive.google.com/drive/folders/143Ii9l68V9_X_Ryny84wsqLKmpDQ9LnX?usp=sharing)
-
-# Flashing
-- SD Card Raw Image
-
-  Files ending with *.img.zip can be written to SD card using [balenaEtcher](https://etcher.balena.io/), or extracted and written using the dd command.
-
-- Custom Image
-
-  Files ending with .zip can be flashed using Titan Flasher, or extracted and flashed using fastboot.
-
-Firmware `root` user password: `bianbu`
-
-XFCE image initial username: user, password: `bianbu`
-
-For Titan Flasher flashing, please refer to the [Flashing Tool User Manual](https://developer.spacemit.com/documentation?token=O6wlwlXcoiBZUikVNh2cczhin5d).
-
-# Creating Your Own Image
-If you want to create your own image, you can customize it following the steps below.
-
-## Environment Preparation
-You need an X86 PC, preferably running Ubuntu LTS version, such as Ubuntu 24.04.
-
-## Installing Dependencies
-Image creation requires qemu installation. Please install our recommended version by referring to the [qemu installation guide](https://bianbu.spacemit.com/system_integration/bianbu_3.0_rootfs_create/#qemu).
-
-## Image Creation
-You can run the following command to create all three images simultaneously:
 ```bash
-sudo ./debian-image-create.sh
-```
-You can also specify parameters:
-
-- Minimal
-```bash
-sudo ./debian-image-create.sh minimal
+./builder --version
+./builder image k3 --release v1.0 --demo --dry-run
 ```
 
-- GNOME
-```bash
-sudo ./debian-image-create.sh desktop
-```
+The example uses the v1.0 desktop archive. Look for `k3 v1.0 -> out/k3/acme-app.tar.gz` and `acme-release=1.1`. For K1, replace `k3` with `k1`. The preview runs as a regular user without downloading files or writing to the board.
 
-- XFCE
-```bash
-sudo ./debian-image-create.sh xfce
-```
+## What do you want to do next?
 
-# Issue Reporting
-Your feedback drives our iterations. Please submit issue reports in Issues, including the development board model, reproduction steps, and logs.
+- **Preinstall an application.** [Add your application to the desktop image with `--deb`](docs/en/development/integrate_image.md#preinstall-your-application-in-the-image).
+- **Add a driver.** [Build a kernel and test it on the board](docs/en/development/build_kernel.md).
+- **Bring up a custom board.** [Start with the boot log](docs/en/development/index.md#what-changed-on-your-board).
+- **Work offline, build a root filesystem or roll out updates.** See [advanced topics](docs/en/system_integration/index.md).
 
-# Contributing
-We welcome developers to contribute code and documentation.
+Run `./builder --help` to list commands. If a build fails, [check the log and retry](docs/en/development/package_lists.md#if-a-build-fails).
 
-To maximize the chances of your pull request being accepted, please follow these guidelines:
-
-1. Write unit tests for all bug fixes and new features. If your code doesn't have tests, it won't be merged.
-2. Minimize the number of changes in each pull request. Try to solve one problem at a time.
-3. Use [conventional commit messages](https://www.conventionalcommits.org/en/v1.0.0/) as pull request titles. Examples:
-   - New feature: `feat: adding foo API`
-   - Bug fix: `fix: issue with foo API`
-   - Documentation change: `docs: adding foo API documentation`
-
-# TODO
+For file formats and test commands, see [packaging and patches](packaging/README_EN.md), [the archive tool](customer-archive/README_EN.md) and [tests](packaging/tests/README_EN.md).

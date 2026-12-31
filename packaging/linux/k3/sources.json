@@ -1,0 +1,12 @@
+{
+  "source": "linux-spacemit",
+  "upstream_version": "6.18.3",
+  "debian_revision": "1+spacemit21+dev1",
+  "commit": "7ceb95356e0dcd57ddfaa6fb703a5d21079dad0e",
+  "orig_tarball": {
+    "url": "https://archive.spacemit.com/debian/integration/v1.0.1/kernel-k3/sources/k3/kernel/linux-spacemit_6.18.3.orig.tar.xz",
+    "sha256": "be160f0675e91d8176d94d1c3a48e41122bd6549e3664cbd1b1492f67068bfd5",
+    "commit": "7ceb95356e0dcd57ddfaa6fb703a5d21079dad0e"
+  },
+  "additional_sources": []
+}

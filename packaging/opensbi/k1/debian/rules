@@ -1,0 +1,46 @@
+#!/usr/bin/make -f
+# Use the standard Debian toolchain unless the caller selects another prefix.
+export CROSS_COMPILE ?= riscv64-linux-gnu-
+export ARCH=riscv
+
+# Enable verbose build by default, disable when terse is specified.
+ifeq (,$(filter terse,$(DEB_BUILD_OPTIONS)))
+VERBOSE=1
+else
+VERBOSE=0
+endif
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	set -eu; commit="$$(python3 debian/firmware/source-identity.py)"; \
+	version="$${K1_OPENSBI_VERSION:-1}"; \
+	case "$$version" in ''|0*|*[!0-9]*) echo 'invalid K1 OpenSBI version' >&2; exit 1;; esac; \
+	[ "$${#version}" -le 10 ] && [ "$$version" -le 2147483647 ]; \
+	tmp="$$(mktemp platform/generic/configs/k1_release_XXXXXXXX_defconfig)"; \
+	trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+	cp platform/generic/configs/k1_defconfig "$$tmp"; \
+	printf '\nCONFIG_PLATFORM_SPACEMIT_K1X_RELEASE_VERSION=%s\n' "$$version" >> "$$tmp"; \
+	$(MAKE) V=$(VERBOSE) OPENSBI_VERSION_GIT="$$commit" \
+		PLATFORM_DEFCONFIG="$$(basename "$$tmp")" PLATFORM=generic; \
+	python3 debian/firmware/build-receipt.py capture --source-commit "$$commit"
+
+override_dh_auto_test:
+	python3 -B debian/firmware/test-build-receipt.py -v
+
+override_dh_auto_clean:
+	$(MAKE) clean
+	rm -f build/firmware-receipt.json
+
+override_dh_gencontrol:
+	set -eu; commit="$$(python3 debian/firmware/source-identity.py)"; \
+	printf 'misc:CommitId=%s\n' "$$commit" >> debian/opensbi-spacemit.substvars
+	dh_gencontrol
+
+override_dh_installdocs:
+	dh_installdocs --exclude=doxygen.cfg
+
+override_dh_install:
+	chmod -x build/platform/generic/firmware/fw_*.bin
+	dh_install

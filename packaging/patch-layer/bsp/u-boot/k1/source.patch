@@ -1,0 +1,253 @@
+u-boot/k1 — SPL version reporting, partition type handling and stale-entry cleanup.
+Contributors: weizhi.li
+Base: https://github.com/spacemit-com/uboot-2022.10 k1-bl-v2.2.11-release
+Changes derived from the Debian v1.0.1 candidate 27 source series.
+License: GPL-2.0 (see ../COPYING)
+
+diff --git a/board/spacemit/k1-x/Kconfig b/board/spacemit/k1-x/Kconfig
+index ea5c6b51..4f2b7782 100644
+--- a/board/spacemit/k1-x/Kconfig
++++ b/board/spacemit/k1-x/Kconfig
+@@ -25,6 +25,22 @@ config SPL_OPENSBI_LOAD_ADDR
+ 	hex
+ 	default 0x21000000
+ 
++config K1_SPL_BUILD_ID
++	string "K1 SPL build identity"
++	default ""
++	help
++	  Optional exact build identity in the form spl:<12 lowercase hex>.
++	  The value is published in /chosen before entering OpenSBI. It is a
++	  build identity, not a numeric firmware version or a signature check.
++
++config K1_SPL_RELEASE_VERSION
++	int "K1 SPL numeric release version"
++	default 0
++	range 0 2147483647
++	help
++	  Nonzero monotonic numeric version published with the SPL build identity.
++	  Zero means unknown and is not published.
++
+ config FDT_ADD_MEMORY_NODE
+ 	bool "enable to add memory node to fdt before boot kernel"
+ 	default n
+diff --git a/cmd/spacemit_flash.c b/cmd/spacemit_flash.c
+index 767b2f23..84e7e279 100644
+--- a/cmd/spacemit_flash.c
++++ b/cmd/spacemit_flash.c
+@@ -43,17 +43,33 @@ static bool nor_nand_mode = false;
+ 
+ void recovery_show_result(struct flash_dev *fdev, int ret);
+ 
+-static void free_flash_dev(struct flash_dev *fdev)
++/*
++ * The NOR pass and the block-device pass reuse one flash_dev. The parser only
++ * fills entries from the new table and writes no terminator, so stale entries
++ * past a shorter second table must be zeroed, not just freed.
++ */
++static void clear_parts_info(struct flash_dev *fdev)
+ {
+-	for (int i = 0; i < MAX_PARTITION_NUM; i++){
+-		if (fdev->parts_info[i].part_name != NULL){
+-			free(fdev->parts_info[i].part_name);
+-			free(fdev->parts_info[i].file_name);
+-			free(fdev->parts_info[i].size);
+-		}else{
++	for (int i = 0; i < MAX_PARTITION_NUM; i++) {
++		struct flash_parts_info *part = &fdev->parts_info[i];
++
++		if (part->part_name == NULL)
+ 			break;
++		free(part->part_name);
++		free(part->file_name);
++		free(part->size);
++		for (int j = 0; j < part->volume_images_count; j++) {
++			free(part->volume_images[j].name);
++			free(part->volume_images[j].file_name);
+ 		}
++		free(part->volume_images);
+ 	}
++	memset(fdev->parts_info, 0, sizeof(fdev->parts_info));
++}
++
++static void free_flash_dev(struct flash_dev *fdev)
++{
++	clear_parts_info(fdev);
+ 	free(fdev->gptinfo.gpt_table);
+ 	free(fdev->mtd_table);
+ 	free(fdev);
+@@ -1279,16 +1295,7 @@ static int do_flash_image(struct cmd_tbl *cmdtp, int flag, int argc, char *const
+ 			/*flash image to blk dev*/
+ 			printf("partition file:%s\n", fdev->partition_file_name);
+ 
+-			/*clear parts infomation*/
+-			for (int i = 0; i < MAX_PARTITION_NUM; i++){
+-				if (fdev->parts_info[i].part_name != NULL){
+-					free(fdev->parts_info[i].part_name);
+-					free(fdev->parts_info[i].file_name);
+-					free(fdev->parts_info[i].size);
+-				}else{
+-					break;
+-				}
+-			}
++			clear_parts_info(fdev);
+ 
+ 			/*only one write method.*/
+ 			fdev->mtd_write = NULL;
+diff --git a/common/spl/spl_opensbi.c b/common/spl/spl_opensbi.c
+index a55f3de1..64fa9906 100644
+--- a/common/spl/spl_opensbi.c
++++ b/common/spl/spl_opensbi.c
+@@ -10,6 +10,7 @@
+ #include <errno.h>
+ #include <hang.h>
+ #include <image.h>
++#include <malloc.h>
+ #include <spl.h>
+ #include <asm/global_data.h>
+ #include <asm/smp.h>
+@@ -22,6 +23,49 @@ DECLARE_GLOBAL_DATA_PTR;
+ 
+ struct fw_dynamic_info opensbi_info;
+ 
++#ifdef CONFIG_K1_SPL_BUILD_ID
++static int k1_spl_lower_hex(const char *value, unsigned int length)
++{
++	unsigned int i;
++
++	for (i = 0; i < length; i++) {
++		if (!((value[i] >= '0' && value[i] <= '9') ||
++		      (value[i] >= 'a' && value[i] <= 'f')))
++			return 0;
++	}
++	return 1;
++}
++
++static void *k1_spl_publish_build_id(void *blob)
++{
++	const char *build_id = CONFIG_K1_SPL_BUILD_ID;
++	fdt32_t version;
++	int chosen;
++
++	if (strlen(build_id) != 16 ||
++	    build_id[0] != 's' || build_id[1] != 'p' ||
++	    build_id[2] != 'l' || build_id[3] != ':' ||
++	    !k1_spl_lower_hex(build_id + 4, 12))
++		return blob;
++
++	chosen = fdt_path_offset(blob, "/chosen");
++	if (chosen < 0)
++		chosen = fdt_add_subnode(blob, 0, "chosen");
++	if (chosen < 0)
++		return blob;
++
++	/* Lack of FDT space must not prevent the boot chain from continuing. */
++	(void)fdt_setprop_string(blob, chosen, "spacemit,spl-build-id",
++				 build_id);
++	if (CONFIG_K1_SPL_RELEASE_VERSION > 0) {
++		version = cpu_to_fdt32(CONFIG_K1_SPL_RELEASE_VERSION);
++		(void)fdt_setprop(blob, chosen, "spacemit,spl-version",
++				  &version, sizeof(version));
++	}
++	return blob;
++}
++#endif
++
+ static int spl_opensbi_find_uboot_node(void *blob, int *uboot_node)
+ {
+ 	int fit_images_node, node;
+@@ -137,6 +181,25 @@ void spl_invoke_opensbi(struct spl_image_info *spl_image)
+ 		hang();
+ 	}
+ 
++#ifdef CONFIG_K1_SPL_BUILD_ID
++	{
++		int fdt_size = fdt_totalsize(spl_image->fdt_addr);
++		int fdt_capacity = fdt_size + 0x4000;
++		void *fdt_copy = malloc(fdt_capacity);
++
++		/* K1's FIT FDT is often packed without spare bytes. Copy it to
++		 * writable space before adding the self-report properties. */
++		if (fdt_copy && fdt_open_into(spl_image->fdt_addr, fdt_copy,
++					      fdt_capacity) == 0)
++			spl_image->fdt_addr = fdt_copy;
++		k1_spl_publish_build_id(spl_image->fdt_addr);
++		/* Secondary harts consume this FDT through smp_call_function(). */
++		if (fdt_copy && spl_image->fdt_addr == fdt_copy)
++			flush_dcache_range((ulong)fdt_copy,
++					   (ulong)fdt_copy + fdt_capacity);
++	}
++#endif
++
+ 	/* Find U-Boot image in /fit-images */
+ 	ret = spl_opensbi_find_uboot_node(spl_image->fdt_addr, &uboot_node);
+ 	if (ret) {
+diff --git a/drivers/fastboot/fb_spacemit.c b/drivers/fastboot/fb_spacemit.c
+index d5713c10..3c8e5c82 100644
+--- a/drivers/fastboot/fb_spacemit.c
++++ b/drivers/fastboot/fb_spacemit.c
+@@ -31,6 +31,7 @@
+ #include <misc.h>
+ #include <search.h>
+ #include <env_internal.h>
++#include <uuid.h>
+ 
+ #define EMMC_MAX_BLK_WRITE 16384
+ 
+@@ -472,6 +473,7 @@ int _parse_flash_config(struct flash_dev *fdev, void *load_flash_addr)
+ 			const char *node_file = NULL;
+ 			const char *node_offset = NULL;
+ 			const char *node_size = NULL;
++			const char *node_type = "";
+ 			fdev->parts_info[part_index].hidden = false;
+ 
+ 			cJSON *arraypart = cJSON_GetArrayItem(cj_parts, i);
+@@ -498,6 +500,23 @@ int _parse_flash_config(struct flash_dev *fdev, void *load_flash_addr)
+ 				}
+ 			}
+ 
++			if (!parse_mtd_partition &&
++			    !fdev->parts_info[part_index].hidden &&
++			    fdev->gptinfo.fastboot_flash_gpt) {
++				cJSON *cj_type = cJSON_GetObjectItem(arraypart, "type");
++
++				if (cj_type) {
++					if (!IS_ENABLED(CONFIG_PARTITION_TYPE_GUID) ||
++					    cj_type->type != cJSON_String ||
++					    !uuid_str_valid(cj_type->valuestring)) {
++						pr_err("Invalid or unsupported type GUID for %s\n", node_part);
++						result = -EINVAL;
++						goto free_cjson;
++					}
++					node_type = cj_type->valuestring;
++				}
++			}
++
+ 			cJSON *cj_filename = cJSON_GetObjectItem(arraypart, "image");
+ 			if (cj_filename && cj_filename->type == cJSON_String)
+ 				node_file = cj_filename->valuestring;
+@@ -543,6 +562,8 @@ int _parse_flash_config(struct flash_dev *fdev, void *load_flash_addr)
+ 			}
+ 
+ 			combine_len += strlen(node_part) + strlen(node_offset) + strlen(node_size) + combine_len_extra;
++			if (*node_type)
++				combine_len += strlen(node_type) + strlen(",type=");
+ 			combine_str = realloc(combine_str, combine_len);
+ 			if (combine_str == NULL){
+ 				pr_err("realloc combine_str fail\n");
+@@ -563,9 +584,13 @@ int _parse_flash_config(struct flash_dev *fdev, void *load_flash_addr)
+ 			}else if (!fdev->parts_info[part_index].hidden && fdev->gptinfo.fastboot_flash_gpt){
+ 				/*parse gpt partition*/
+ 				if (strlen(node_offset) == 0)
+-					sprintf(combine_str, "%sname=%s,size=%s;", combine_str, node_part, node_size);
++					sprintf(combine_str + strlen(combine_str),
++						"name=%s,size=%s%s%s;", node_part, node_size,
++						*node_type ? ",type=" : "", node_type);
+ 				else
+-					sprintf(combine_str, "%sname=%s,start=%s,size=%s;", combine_str, node_part, node_offset, node_size);
++					sprintf(combine_str + strlen(combine_str),
++						"name=%s,start=%s,size=%s%s%s;", node_part, node_offset, node_size,
++						*node_type ? ",type=" : "", node_type);
+ 			}
+ 
+ 			/*save part offset and size to byte*/

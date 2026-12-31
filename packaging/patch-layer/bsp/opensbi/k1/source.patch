@@ -1,0 +1,253 @@
+opensbi/k1 — Running firmware identity, suspend ordering and cache writeback completion.
+Contributors: weizhi.li and Nell (Xianbin Zhu)
+Co-Authored-By: Claude Sonnet 4.6
+Base: https://github.com/spacemit-com/opensbi k1-bl-v2.2.11-release
+Changes derived from the Debian v1.0.1 candidate 27 source series.
+License: BSD-2-Clause (see ../COPYING.BSD)
+
+diff --git a/include/sbi_utils/cache/cacheflush.h b/include/sbi_utils/cache/cacheflush.h
+index 7887eef..67c6ffe 100644
+--- a/include/sbi_utils/cache/cacheflush.h
++++ b/include/sbi_utils/cache/cacheflush.h
+@@ -167,6 +167,78 @@ static inline void __mdelay(void)
+ 		cpu_relax();
+ }
+ 
++/*
++ * Poll bounds for the software L2 flush.  The start bound only has to cover
++ * the time the request takes to reach the cluster over the APMU bus; the
++ * completion bound covers a full writeback, which is far longer.  Even if the
++ * busy bit is never observed set, the start loop still spends tens of
++ * milliseconds on the bus, so a writeback issued at its beginning has long
++ * finished by the time it gives up.
++ */
++#define L2_FLUSH_START_POLLS	200000ULL
++#define L2_FLUSH_DONE_POLLS	40000000ULL
++
++/*
++ * Software L2 writeback of one cluster, waited out to completion.
++ *
++ * The done/busy bit reads as 0 both before the engine has started and after it
++ * has finished, so "wait until busy == 0" is satisfied by the very first read
++ * after the request is issued - which is almost always what happens, because
++ * the request store is posted and has not reached the cluster yet.  The flush
++ * was therefore abandoned (or at least never waited for), and dirty lines such
++ * as the HSM state written by sbi_system_suspend() were still in L2 when the
++ * caller powered the cluster down.  Wait for busy to assert first, then for it
++ * to clear.
++ *
++ * Every poll is preceded by a full I/O fence: it orders the posted request
++ * store against the read so the first poll can actually observe the engine, and
++ * it spaces the accesses out, which the Spacemit APMU bus needs on back-to-back
++ * M-mode reads.
++ */
++static inline void __csi_l2_flush_wait(uintptr_t *cr)
++{
++	unsigned long long i;
++
++	writel(0x0, cr);
++	/* flush l2 cache */
++	writel(readl(cr) | (1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
++	RISCV_FENCE(iorw, iorw);
++
++	/* k1pro: the request bit doubles as the busy bit */
++	if (L2_CACHE_FLUSH_REQUEST_BIT_OFFSET == L2_CACHE_FLUSH_DONE_BIT_OFFSET) {
++		while (1) {
++			RISCV_FENCE(iorw, iorw);
++			if ((readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET)) == 0)
++				break;
++			cpu_relax();
++		}
++		return;
++	}
++
++	/* Wait for the engine to pick the request up. */
++	for (i = 0; i < L2_FLUSH_START_POLLS; i++) {
++		RISCV_FENCE(iorw, iorw);
++		if (readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET))
++			break;
++		cpu_relax();
++	}
++
++	/* Wait for the writeback to complete. */
++	for (i = 0; i < L2_FLUSH_DONE_POLLS; i++) {
++		RISCV_FENCE(iorw, iorw);
++		if ((readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET)) == 0)
++			break;
++		cpu_relax();
++	}
++
++	/* Order the completion against the power-down sequence that follows. */
++	RISCV_FENCE(iorw, iorw);
++
++	/* clear the request */
++	writel(readl(cr) & ~(1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
++	RISCV_FENCE(iorw, iorw);
++}
++
+ static inline void csi_flush_l2_cache(bool hw)
+ {
+ 	unsigned int hartid = current_hartid();
+@@ -175,21 +247,7 @@ static inline void csi_flush_l2_cache(bool hw)
+ 			(uintptr_t *)CLUSTER1_L2_CACHE_FLUSH_REG_BASE;
+ 
+ 	if (!hw) {
+-		writel(0x0, cr);
+-		/* flush l2 cache */
+-		writel(readl(cr) | (1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
+-		/* k1pro */
+-		if (L2_CACHE_FLUSH_REQUEST_BIT_OFFSET == L2_CACHE_FLUSH_DONE_BIT_OFFSET)
+-			while (readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET));
+-		else /* k1x */ {
+-			/* clear the request */
+-			while (1) {
+-				if ((readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET)) == 0)
+-					break;
+-				__mdelay();
+-			}
+-			writel(readl(cr) & ~(1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
+-		}
++		__csi_l2_flush_wait(cr);
+ 	} else {
+ 		/* k1pro */
+ 		if (L2_CACHE_FLUSH_REQUEST_BIT_OFFSET == L2_CACHE_FLUSH_DONE_BIT_OFFSET)
+@@ -204,21 +262,7 @@ static inline void csi_flush_l2_cache_hart(bool hw, int hartid)
+ 			(uintptr_t *)CLUSTER1_L2_CACHE_FLUSH_REG_BASE;
+ 
+ 	if (!hw) {
+-		writel(0x0, cr);
+-		/* flush l2 cache */
+-		writel(readl(cr) | (1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
+-		/* k1pro */
+-		if (L2_CACHE_FLUSH_REQUEST_BIT_OFFSET == L2_CACHE_FLUSH_DONE_BIT_OFFSET)
+-			while (readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET));
+-		else /* k1x */ {
+-			/* clear the request */
+-			while (1) {
+-				if ((readl(cr) & (1 << L2_CACHE_FLUSH_DONE_BIT_OFFSET)) == 0)
+-					break;
+-				__mdelay();
+-			}
+-			writel(readl(cr) & ~(1 << L2_CACHE_FLUSH_REQUEST_BIT_OFFSET), cr);
+-		}
++		__csi_l2_flush_wait(cr);
+ 	} else {
+ 		/* k1pro */
+ 		if (L2_CACHE_FLUSH_REQUEST_BIT_OFFSET == L2_CACHE_FLUSH_DONE_BIT_OFFSET)
+diff --git a/lib/utils/psci/psci_private.h b/lib/utils/psci/psci_private.h
+index a7e5c6b..30f6328 100644
+--- a/lib/utils/psci/psci_private.h
++++ b/lib/utils/psci/psci_private.h
+@@ -172,6 +172,13 @@ static inline void psci_disable_core_snoop(void)
+ 
+ static inline void psci_do_pwrdown_cache_maintenance(int hartid, uintptr_t scratch, int power_level)
+ {
++	/*
++	 * Memory barrier to ensure all prior stores (including hdata->state writes)
++	 * have drained from store buffer to cache before cache flush.
++	 * Without this, cache flush may capture stale values.
++	 */
++	RISCV_FENCE(rw, rw);
++
+ 	/* disable the data preftch */
+ 	csi_disable_data_preftch();
+ 
+diff --git a/platform/generic/Kconfig b/platform/generic/Kconfig
+index 52f4f4e..c5cdd3c 100644
+--- a/platform/generic/Kconfig
++++ b/platform/generic/Kconfig
+@@ -87,6 +87,14 @@ if PLATFORM_SPACEMIT_K1X
+ 		bool "Spacemit K1x board evb"
+ 		default n
+ 
++	config PLATFORM_SPACEMIT_K1X_RELEASE_VERSION
++		int "Spacemit K1x numeric release version"
++		default 0
++		range 0 2147483647
++		help
++			Nonzero monotonic numeric version published with the
++			OpenSBI build identity. Zero means unknown.
++
+ 	config BOOTING_FROM_NO_AI_CORE
+ 		bool "Spacemit k1x booting from non-ai core"
+ 		default n
+diff --git a/platform/generic/spacemit/spacemit_k1.c b/platform/generic/spacemit/spacemit_k1.c
+index 829127d..ed43954 100644
+--- a/platform/generic/spacemit/spacemit_k1.c
++++ b/platform/generic/spacemit/spacemit_k1.c
+@@ -37,6 +37,67 @@ extern struct sbi_platform platform;
+ /* reserved for future use */
+ /* extern unsigned long __plic_regsave_offset_ptr; */
+ 
++static int spacemit_k1_lower_hex(const char *value, unsigned int length)
++{
++	unsigned int i;
++
++	for (i = 0; i < length; i++) {
++		if (!((value[i] >= '0' && value[i] <= '9') ||
++		      (value[i] >= 'a' && value[i] <= 'f')))
++			return 0;
++	}
++	return 1;
++}
++
++static int spacemit_k1_identity_fixup(void *fdt,
++				      const struct fdt_match *match)
++{
++	const char *build = "";
++	unsigned int version = 0;
++	fdt32_t encoded;
++	int chosen;
++
++	(void)match;
++	if (!fdt || fdt_check_header(fdt) != 0 ||
++	    fdt_totalsize(fdt) > 1024 * 1024)
++		return 0;
++
++#ifdef OPENSBI_VERSION_GIT
++	if (sizeof(OPENSBI_VERSION_GIT) == 41 &&
++	    spacemit_k1_lower_hex(OPENSBI_VERSION_GIT, 40))
++		build = OPENSBI_VERSION_GIT;
++#endif
++#ifdef CONFIG_PLATFORM_SPACEMIT_K1X_RELEASE_VERSION
++	version = CONFIG_PLATFORM_SPACEMIT_K1X_RELEASE_VERSION;
++#endif
++
++	chosen = fdt_path_offset(fdt, "/chosen");
++	if (chosen < 0)
++		chosen = fdt_add_subnode(fdt, 0, "chosen");
++	if (chosen < 0)
++		return 0;
++
++	/* A stale value must not survive when this build has no exact identity. */
++	while (fdt_getprop(fdt, chosen, "spacemit,opensbi-build-id", NULL)) {
++		if (fdt_delprop(fdt, chosen, "spacemit,opensbi-build-id") < 0)
++			return 0;
++	}
++	if (build[0])
++		(void)fdt_setprop_string(fdt, chosen,
++					 "spacemit,opensbi-build-id", build);
++	while (fdt_getprop(fdt, chosen, "spacemit,opensbi-version", NULL)) {
++		if (fdt_delprop(fdt, chosen, "spacemit,opensbi-version") < 0)
++			return 0;
++	}
++	if (version) {
++		encoded = cpu_to_fdt32(version);
++		(void)fdt_setprop(fdt, chosen, "spacemit,opensbi-version",
++				  &encoded, sizeof(encoded));
++	}
++
++	return 0;
++}
++
+ PLAT_CCI_MAP
+ 
+ static void wakeup_other_core(void)
+@@ -418,6 +479,7 @@ const struct platform_override spacemit_k1 = {
+ 	.match_table = spacemit_k1_match,
+ 	.early_init = spacemit_k1_early_init,
+ 	.final_init = spacemit_k1_final_init,
++	.fdt_fixup = spacemit_k1_identity_fixup,
+ 	.cold_boot_allowed = spacemit_cold_boot_allowed,
+ #if defined(CONFIG_PLATFORM_SPACEMIT_K1X)
+ 	.emulate_load = spacemit_k1_emulate_load,

@@ -1,0 +1,39 @@
+SpacemiT K3 · Linux 6.18.3
+==========================
+
+如何确认正在编译的版本
+----------------------
+
+在解开的 Debian 源码包中，查看 debian/changelog 第一项的版本。
+同名的 .dsc 文件记录 .orig.tar.xz 和 .debian.tar.xz 的摘要。
+前者是内核源码，后者含打包规则、配置和补丁。
+
+从 Git 标签编译时，请用本次制作器的构建记录核对标签和提交号。
+标签和配套源码包可能基于不同提交，即使都显示 Linux 6.18.3。
+
+打包规则来自 Debian kernel-team 的 debian/6.18.3-1 标签。
+本目录保留原版权声明。K3 配置在 debian/config.local/riscv64/，
+默认编译 k3-uefi，基础配置为 arch/riscv/configs/k3_bianbu_defconfig。
+模块证书见 debian/certs/README.spacemit-module-signing。
+
+Identifying your sources
+------------------------
+
+For an extracted Debian source package, read the first entry in
+debian/changelog. The matching .dsc lists checksums for the kernel sources
+(.orig.tar.xz) and for the packaging files, configuration and patches
+(.debian.tar.xz).
+
+For a Git tag build, check the tag and commit in the builder's record for
+that build. A tag and a release source package can both identify themselves
+as Linux 6.18.3 and still use different commits.
+
+The packaging is based on the Debian kernel team's debian/6.18.3-1 tag.
+The original copyright notices are included. The default k3-uefi build uses
+arch/riscv/configs/k3_bianbu_defconfig and the K3 settings under
+debian/config.local/riscv64/. See debian/certs/README.spacemit-module-signing
+for the module certificate.
+
+Debian kernel-team
+https://salsa.debian.org/kernel-team/linux/-/tree/debian/6.18.3-1
+a8fe90f343e4d31798d8c52668afc3b2ea5acff4

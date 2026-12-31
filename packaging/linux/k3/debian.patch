@@ -1,0 +1,229 @@
+--- a/debian/bin/buildcheck.py
++++ b/debian/bin/buildcheck.py
+@@ -41,10 +41,45 @@
+         return fail
+ 
+ 
++class CheckPlatformIdleConfig:
++    def __init__(self, config, dir, arch, featureset, flavour):
++        self.dir = pathlib.Path(dir)
++        self.requested = pathlib.Path('debian/build') / f'config.{arch}_{featureset}_{flavour}'
++
++    def __call__(self, out):
++        # kconfig.py already merged the selected source fragments and overrides.
++        requested = KconfigFile()
++        with self.requested.open() as stream:
++            requested.read(stream)
++        idle = requested.get('CPU_IDLE')
++        if idle is None or idle.value is not False:
++            return 0
++
++        final = KconfigFile()
++        with (self.dir / '.config').open() as stream:
++            final.read(stream)
++        idle = final.get('CPU_IDLE')
++        if idle is not None and idle.value is False:
++            return 0
++
++        def value(name):
++            item = final.get(name)
++            if item is None:
++                return 'not set'
++            return {True: 'y', False: 'n'}.get(item.value, str(item.value))
++
++        out.write('Platform idle configuration: source requires CONFIG_CPU_IDLE=n, '
++                  f'but final CONFIG_CPU_IDLE={value("CPU_IDLE")}\n')
++        out.write(f'  CONFIG_ACPI_PROCESSOR={value("ACPI_PROCESSOR")}, '
++                  f'CONFIG_ACPI_PROCESSOR_IDLE={value("ACPI_PROCESSOR_IDLE")}; '
++                  'ACPI_PROCESSOR_IDLE selects CPU_IDLE. Check reverse selections.\n')
++        return 1
++
++
+ class Main(object):
+ 
+     checks = {
+-        'setup': [CheckSecureBootConfig],
++        'setup': [CheckSecureBootConfig, CheckPlatformIdleConfig],
+         'build': [],
+     }
+ 
+--- a/debian/bin/gencontrol.py
++++ b/debian/bin/gencontrol.py
+@@ -492,8 +492,13 @@
+         self.tests_control.extend(tests_control_image)
+         self.tests_control.extend(tests_control_headers)
+ 
+-        kconfig = []
+-        for c in (config.config_nodefault if config.defs_flavour.is_test else config.config):
++        # A source preset replaces the implicit Debian fragments.
++        config_base = config.build.config_base
++        if config_base is not None and not config_base.is_file():
++            raise FileNotFoundError(f'Kernel configuration base does not exist: {config_base}')
++        kconfig = [str(config_base)] if config_base is not None else []
++        use_default_fragments = config_base is None and not config.defs_flavour.is_test
++        for c in (config.config if use_default_fragments else config.config_nodefault):
+             for d in self.config_dirs:
+                 if (f := d / c).exists():
+                     kconfig.append(str(f))
+--- a/debian/config/defines.toml
++++ b/debian/config/defines.toml
+@@ -147,7 +147,9 @@
+ [[debianrelease]]
+ name_regex = 'trixie(-security)?'
+ abi_suffix = '+deb13'
+-revision_regex = '\d+(\.\d+)?(\+deb13u\d+)?'
++# SpacemiT: after +spacemitN a downstream build may append its own suffix
++# (for example +acme1 from a debian-builder patch layer).
++revision_regex = '\d+(\.\d+)?(\+deb13u\d+)?(\+spacemit\d+)?([+~][0-9A-Za-z.]+)*'
+ 
+ [[debianrelease]]
+ name_regex = 'bookworm-backports'
+--- a/debian/copyright
++++ b/debian/copyright
+@@ -251,3 +251,66 @@
+      WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+      FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+      OTHER DEALINGS IN THE SOFTWARE.
++
++Files: debian/lib/stubble/*
++Copyright: 2017 Max Resch <resch.max@gmail.com>
++           2012 <James.Bottomley@HansenPartnership.com>
++           2007-2022 Free Software Foundation, Inc.
++           2024 Nikita Travkin <nikita@trvn.ru>
++           2019, Linaro. All rights reserved.
++           1991, 1999 Free Software Foundation, Inc.
++           2017 Max Resch <resch.max@gmail.com>
++           2012 <James.Bottomley@HansenPartnership.com>
++           2025 Canonical Ltd.
++License: LGPL-2.1+
++
++Files: debian/lib/stubble/include/chid.h
++       debian/lib/stubble/chid.c
++Copyright: 2024 Nikita Travkin <nikita@trvn.ru>
++License: BSD-3-clause
++ Redistribution and use in source and binary forms, with or without
++ modification, are permitted provided that the following conditions
++ are met:
++ 1. Redistributions of source code must retain the above copyright
++    notice, this list of conditions and the following disclaimer.
++ 2. Redistributions in binary form must reproduce the above copyright
++    notice, this list of conditions and the following disclaimer in the
++    documentation and/or other materials provided with the distribution.
++ 3. Neither the name of the University nor the names of its contributors
++    may be used to endorse or promote products derived from this software
++    without specific prior written permission.
++ .
++ THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
++ ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
++ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ SUCH DAMAGE.
++
++Files: debian/lib/stubble/include/sha1.h
++       debian/lib/stubble/sha1.c
++Copyright: n/a
++License: public-domain
++ These files are in the public domain.
++
++License: LGPL-2.1+
++ This program is free software; you can redistribute it and/or modify
++ it under the terms of the GNU Lesser General Public License as published by
++ the Free Software Foundation; either version 2.1, or (at your option)
++ any later version.
++ .
++ This program is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU Lesser General Public License for more details.
++ .
++ You should have received a copy of the GNU Lesser General Public
++ License along with this library; if not, see <https://www.gnu.org/licenses/>.
++ .
++ On Debian systems, the complete text of the GNU Lesser General Public
++ License version 2.1 can be found in ‘/usr/share/common-licenses/LGPL-2.1’.
+--- a/debian/lib/python/debian_linux/config_v2.py
++++ b/debian/lib/python/debian_linux/config_v2.py
+@@ -47,6 +47,7 @@
+     compiler_gnutype_compat: Optional[str] = None
+     rust_build_depends: list[PackageRelationGroup] = dataclasses.field(default_factory=list)
+     enable_rust: Optional[bool] = None
++    config_base: Optional[Path] = None
+     config: list[Path] = dataclasses.field(default_factory=list)
+     config_default: list[Path] = dataclasses.field(default_factory=list, repr=False)
+     enable_dtb: Optional[bool] = None
+--- a/debian/patches/series
++++ b/debian/patches/series
+@@ -1,4 +1,3 @@
+-debian/gitignore.patch
+ 
+ # Disable features broken by exclusion of upstream files
+ debian/dfsg/arch-powerpc-platforms-8xx-ucode-disable.patch
+@@ -108,3 +107,15 @@
+ bugfix/all/tools-hv-Make-the-sample-hv_get_dhcp_info-script-mor.patch
+ 
+ # ABI maintenance
++
++# 重组时遗漏的两个功能补丁。它们在重组前的 series 里（提交 0b073edd）本来就有，
++# 不是新功能而是恢复：丢了它们等于丢了 ONIE TLV 的死循环修复和 K3 protected
++# clocks 的父时钟引用保持。
++bugfix/all/onie-tlv-advance-unknown-fields.patch
++features/riscv/spacemit-k3-protected-clock-references.patch
++bugfix/riscv/spacemit-dp-bound-disconnected-native-read-timeout.patch
++bugfix/riscv/spacemit-dp-serialize-aux-transfers-and-reset.patch
++features/riscv/spacemit-k3-cpuidle-timer-broadcast.patch
++bugfix/all/stmmac-take-ownership-of-saved-rx-state-at-poll-entry.patch
++bugfix/riscv/spacemit-stmmac-restore-rx-dma-descriptors-on-resume.patch
++bugfix/riscv/spacemit-k3-wait-before-pcie-enumeration.patch
+--- a/debian/templates/image.control.in
++++ b/debian/templates/image.control.in
+@@ -3,6 +3,12 @@
+ Meta-Rules-Makeflags: INSTALLDOCS_LINK_DOC=linux-base-@abiname@@localversion@
+ Build-Profiles: <!pkg.linux.nokernel>
+ Build-Depends:
++# Seal the delivered image at build time; target installations need no stubble.
++ python3-pefile:native [riscv64],
++# This Architecture: all / Multi-Arch: foreign module must remain unqualified;
++# dpkg rejects the installed Debian 13 package when :native is requested.
++ python3-pyelftools [riscv64],
++ python3-zstandard:native [riscv64],
+ # used by debian/rules.real to build udebs
+  kernel-wedge (>= 2.105~),
+ # used by kernel-wedge (only on Linux, thus not declared as a dependency)
+@@ -25,7 +31,9 @@
+  bison,
+  flex,
+ Pre-Depends: linux-base (>= 4.12~)
++Breaks: stubble (<< 14-1+spacemit13) [riscv64]
+ Depends:
++ python3 [riscv64],
+  linux-base-@abiname@@localversion@ (= ${binary:Version}),
+  kmod,
+  ${misc:Depends},
+--- a/debian/templates/image.postinst.in
++++ b/debian/templates/image.postinst.in
+@@ -7,6 +7,19 @@
+     exit 0
+ fi
+ 
++case "$version" in *-k1|*-k3-uefi)
++# Old runtime sealing would wrap this package's already sealed image again.
++# APT can upgrade the optional tools package or remove it; dpkg must not silently
++# continue through an old hook merely because its package was deconfigured.
++if [ -e /etc/kernel/postinst.d/zz-stubble ]; then
++    echo 'Upgrade stubble to 14-1+spacemit13 or remove it before configuring this kernel.' >&2
++    exit 1
++fi
++# Configuration is shell syntax; the migration evaluates it once and leaves
++# systems without the retired project boot policy untouched.
++python3 "/usr/lib/linux-image-$version/migrate-stubble-grub.py"
++;; esac
++
+ depmod $version
+ 
+ if [ -f /lib/modules/$version/.fresh-install ]; then

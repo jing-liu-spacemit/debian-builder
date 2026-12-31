@@ -1,0 +1,4 @@
+#!/bin/sh
+# control-real保留官方的故意失败保护；源码准备明确调用另一个目标。
+set -eu
+exec make -f debian/rules -f debian/ci-control.mk ci-prepare-control

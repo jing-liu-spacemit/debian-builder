@@ -1,0 +1,51 @@
+edk2-spacemit-k1 — MUSE-Pi-Pro maintenance firmware
+=================================================
+
+This package builds the K1 MUSE-Pi-Pro platform. The core, platform and
+13 nested source revisions are recorded under debian/vendor/.
+
+To build on Debian 13 riscv64, prepare FW_WORK with the matching K1 kit.
+From the builder checkout run
+  ./builder build-firmware k1 --workspace "$FW_WORK" --component edk2
+
+The following commands apply only in an assembled build directory containing
+the source, packaging and copyright file described in README.source.
+  python3 debian/verify-k1-source.py
+  dpkg-buildpackage -us -uc -b
+
+Check the unchanged binary package on the build host (u-boot-tools and
+device-tree-compiler are already build dependencies):
+  python3 debian/verify-k1-package.py ../edk2-spacemit-k1_*.deb
+
+The check verifies package identity and paths, absence of installation actions,
+the FIT's embedded raw firmware bytes and its K1 device-tree compatible string.
+Its JSON output can be archived with the native build source lock.
+
+Installed files:
+  /usr/lib/uefi/spacemit/k1/MUSE-Pi-Pro.itb
+  /usr/lib/uefi/spacemit/k1/MUSE-PI-PRO.fd
+
+The first file is a Flattened Image Tree (FIT) containing the firmware and
+device tree; the second is its raw firmware volume. Board selection is the
+build-time MUSE-Pi-Pro.dsc path. The shared K1 compatible string does not
+automatically select another board.
+
+A new build still needs content checks and board validation.
+ESOS remains an external system initrd input in the Debian daily pipeline.
+
+The build now checks the real boot-option allocator and parses the delivered
+compressed firmware to verify exactly three FMP instances and ESRT (EFI System
+Resource Table) publication. It records generated numeric versions and the
+public certificate bytes in each compiled instance. SPL/OpenSBI versions are
+obtained at runtime from their boot handoff; successful compilation does not
+provide those runtime values or prove a firmware update.
+
+Small build inputs and the report are retained under
+  /usr/share/doc/edk2-spacemit-k1/build-verification/
+Paths inside the report are relative to the package build root. The original
+FIT and FD remain at the two installed paths above; they are not duplicated
+inside the documentation tree. No hardware test or production trust approval
+is claimed by the report.
+
+Installation only delivers files. It does not write NOR, storage or the EFI
+System Partition, change boot variables, install a Capsule, or reboot.

@@ -1,0 +1,48 @@
+Subject: [PATCH] drm: spacemit: bound native read timeouts on disconnected ports
+
+An AUX native read with no receiver currently waits for four hardware
+timeouts in soc_dp_aux_transfer(), and the DRM DPCD helper retries that
+transfer 32 times. On an unplugged K3 eDP port this blocks each fwupd
+probe for about 26.6 seconds; its coldplug and deferred rescan together
+exceed the D-Bus activation deadline.
+
+After a real native read times out, reset AUX and return the original
+ETIMEDOUT if the cached connector is explicitly disconnected and is not
+forced on. The DRM helper keeps its retries, and an endpoint that answers
+despite a low HPD signal is still allowed to complete the real transfer.
+Connected, unknown and forced-on connectors keep the existing retry
+policy. Writes, I2C-over-AUX and completed hardware replies are unchanged.
+
+Do not take mode_lock here: internal display callers may already hold it.
+
+Status: local review candidate against linux-spacemit 6.18.3-1+spacemit9;
+not submitted upstream or tested on hardware.
+
+---
+
+--- a/drivers/gpu/drm/spacemit/spacemit_inno_dp.c
++++ b/drivers/gpu/drm/spacemit/spacemit_inno_dp.c
+@@ -689,6 +689,23 @@ static ssize_t soc_dp_aux_transfer(struct drm_dp_aux *aux,
+ 	}
+ 
+ 	if (ret) {
++		enum drm_connector_force force = READ_ONCE(dp->connector.force);
++
++		/*
++		 * A disconnected eDP endpoint may still answer, so always try
++		 * the real transfer first. Avoid multiplying a native-read
++		 * timeout by our retries as well as the DRM helper's retries.
++		 */
++		if (msg->request == DP_AUX_NATIVE_READ &&
++		    READ_ONCE(dp->connector_status) == connector_status_disconnected &&
++		    force != DRM_FORCE_ON && force != DRM_FORCE_ON_DIGITAL) {
++			soc_dp_aux_hw_reset(dp);
++			dev_dbg(dp->dev,
++				"AUX native read timeout on disconnected connector, addr: 0x%x, size %zu\n",
++				msg->address, msg->size);
++			return ret;
++		}
++
+ 		if (retries < SOC_DP_AUX_MAX_RETRIES) {
+ 			retries++;
+ 			soc_dp_aux_hw_reset(dp);

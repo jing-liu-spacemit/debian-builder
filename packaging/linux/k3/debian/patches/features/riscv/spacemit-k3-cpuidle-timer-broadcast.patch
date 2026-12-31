@@ -1,0 +1,26 @@
+From: Nell <xianbin.zhu@spacemit.com>
+Subject: [PATCH] riscv: dts: spacemit: drop the K3 dedicated broadcast timer
+Origin: vendor, SpacemiT linux-6.18 review 22019
+X-Upstream-Commit: 8a007ac5d79b8ef7a85c5d04ed5e3aca95ba3b41
+
+Remove the dedicated timer-broadcast property as recommended by the K3
+CPUIdle maintainers. Keep the CPU idle states, local timer properties and
+all other timer settings unchanged. The clockevents core can use its
+existing broadcast fallback; actual deep-idle wakeup and display behavior
+still need board validation with this device tree.
+
+This is the one-line change from Gerrit 22019, revision 1, rebased onto
+the Debian K3 patch series. It does not disable CPUIdle or enable ACPI.
+
+Signed-off-by: Nell <xianbin.zhu@spacemit.com>
+---
+--- a/arch/riscv/boot/dts/spacemit/k3.dtsi
++++ b/arch/riscv/boot/dts/spacemit/k3.dtsi
+@@ -1435,7 +1435,6 @@
+ 				compatible = "spacemit,timer-match";
+ 				interrupts = <26 IRQ_TYPE_LEVEL_HIGH>;
+ 				interrupt-parent = <&saplic>;
+-				spacemit,timer-broadcast;
+ 				spacemit,timer-counter-id = <0>;
+ 				status = "okay";
+ 			};

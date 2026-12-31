@@ -1,0 +1,51 @@
+#!/usr/bin/make -f
+
+export ARCH=riscv
+
+# The package is riscv64-only, so always default to the riscv64 cross
+# toolchain. ?= keeps it overridable from the environment: scripts/build.sh
+# passes the SpacemiT vendor toolchain (riscv64-unknown-linux-gnu-) instead.
+export CROSS_COMPILE ?= riscv64-linux-gnu-
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	set -eu; commit="$$(python3 debian/firmware/source-identity.py)"; \
+	export PATH="$(CURDIR)/debian/build-tools:$$PATH"; \
+	version="$${K3_SPL_RELEASE_VERSION:-0}"; \
+	bootinfo_version="$${K3_BOOTINFO_RELEASE_VERSION:-65541}"; \
+	case "$$version" in 0) ;; ''|0*|*[!0-9]*) echo 'invalid SPL version' >&2; exit 1;; esac; \
+	[ "$${#version}" -le 10 ] && [ "$$version" -le 2147483647 ]; \
+	[ ! -e .scmversion ] && [ ! -L .scmversion ] || { echo 'unexpected existing .scmversion' >&2; exit 1; }; \
+	trap 'rm -f .scmversion' EXIT HUP INT TERM; \
+	printf '%s\n' "-g$$(printf '%.10s' "$$commit")" > .scmversion; \
+	$(MAKE) k3_defconfig; \
+	scripts/config --set-str K3_SPL_BUILD_ID "spl:$$(printf '%.12s' "$$commit")" \
+		--set-val K3_SPL_RELEASE_VERSION "$$version"; \
+	$(MAKE) olddefconfig; dh_auto_build -- CC="$(CROSS_COMPILE)gcc"; \
+	cp -f u-boot-env-default.bin env.bin; \
+	python3 debian/firmware/build-receipt.py prepare-bootinfo --bootinfo-version "$$bootinfo_version"; \
+	python3 debian/firmware/build-receipt.py capture --source-commit "$$commit" \
+		--bootinfo-version "$$bootinfo_version"
+
+override_dh_auto_clean:
+	$(MAKE) clean
+	rm -rf debian/.image-tool-tests
+	rm -f firmware-build-receipt.json
+
+override_dh_gencontrol:
+	commit="$$(python3 debian/firmware/source-identity.py)"; \
+	echo "misc:CommitId=$$(printf '%.12s' "$$commit")" >> debian/u-boot-spacemit.substvars; \
+	echo "misc:CommitId=$$(printf '%.12s' "$$commit")" >> debian/u-boot-spl-spacemit.substvars
+	dh_gencontrol
+
+override_dh_auto_test-arch:
+	python3 debian/firmware/test-build-receipt.py -v
+	# Debian's U-Boot package runs image-tool tests, not the whole Sandbox farm.
+	install -d debian/.image-tool-tests/sandbox/tools
+	ln -sf $(CURDIR)/tools/mkimage debian/.image-tool-tests/sandbox/tools/mkimage
+	ln -sf $(CURDIR)/tools/dumpimage debian/.image-tool-tests/sandbox/tools/dumpimage
+	cd debian/.image-tool-tests && bash -e $(CURDIR)/test/image/test-imagetools.sh
+
+override_dh_auto_test-indep:

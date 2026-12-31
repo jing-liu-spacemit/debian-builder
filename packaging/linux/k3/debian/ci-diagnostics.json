@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "debian/build/build_riscv64_none_k3-uefi/vmlinux",
+      "elf_section": ".BTF",
+      "output": "vmlinux.btf"
+    },
+    {
+      "path": "debian/build/build_riscv64_none_k3-uefi/vmlinux.unstripped",
+      "elf_section": ".BTF",
+      "output": "vmlinux-unstripped.btf"
+    },
+    {
+      "path": "debian/build/build_riscv64_none_k3-uefi/.tmp_vmlinux1.btf.o",
+      "elf_section": ".BTF",
+      "output": "vmlinux-prelink.btf"
+    },
+    {
+      "path": "debian/build/build_riscv64_none_k3-uefi/.config",
+      "output": "kernel.config"
+    },
+    {
+      "path": "debian/build/build_riscv64_none_k3-uefi/System.map",
+      "output": "System.map"
+    }
+  ]
+}

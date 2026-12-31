@@ -1,0 +1,32 @@
+Source: edk2-spacemit
+Section: devel
+Priority: optional
+Maintainer: weizhi.li <weizhi.li@spacemit.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ python3:any,
+ u-boot-tools,
+ device-tree-compiler,
+ uuid-dev:native,
+Standards-Version: 4.7.3
+Homepage: https://github.com/spacemit-com/edk2-spacemit
+Rules-Requires-Root: no
+
+Package: edk2-spacemit-k1
+Section: devel
+Architecture: riscv64
+Multi-Arch: foreign
+Depends:
+ ${misc:Depends},
+Description: UEFI firmware FIT image for SpacemiT K1 (MUSE-Pi-Pro)
+ This package provides the UEFI firmware FIT image built from EDK2 for
+ the SpacemiT K1 RISC-V SoC, MUSE-Pi-Pro board.
+ .
+ The firmware image (MUSE-Pi-Pro.itb) and its raw FD payload are installed
+ to /usr/lib/uefi/spacemit/k1/ for review and for separate, explicit
+ flashing.  Installing this package does not write NOR flash, an SD card,
+ the ESP or any boot partition, and does not change the U-Boot environment.
+ .
+ This is the Debian K1 maintenance package, using the opensource K1 core
+ and the MUSE-Pi-Pro platform maintenance sources. It does not replace the
+ K3 (MUSE-Pico) package.
