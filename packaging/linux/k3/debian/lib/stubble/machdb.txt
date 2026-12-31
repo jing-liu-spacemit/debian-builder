@@ -1,0 +1,44 @@
+# K3 板型表。stubble 只在固件提供 EFI_DTB_TABLE 时查这张表
+# （pe.c:pe_use_this_dtb → pe_machdb），model 查不到就直接判该 .dtbauto
+# 不适用，不会退回 compatible 匹配。
+#
+# 两套固件用两套 model 字符串，必须同时存在：
+#   EDK2 多板型固件（edk2.itb 的 FIT）：根节点 model 形如 "SpacemiT K3 BS01DCMA"
+#   U-Boot 板级 DTS（k3_*.dts）：        model 形如 "spacemit k3 bs01dcma board"
+# 只留一种，另一套固件上的那块板就选不到 DTB，内核会退回用固件自己的 DT
+# ——那份 DT 可能缺 UART 中断号等节点，表现为 ttyS0 初始化时静默挂死
+# （2026-10-31 sub20-0 实测）。
+
+# --- BS01DCMA ---
+Model: SpacemiT K3 BS01DCMA
+Compatible: spacemit,k3-bs01dcma
+
+Model: spacemit k3 bs01dcma board
+Compatible: spacemit,k3-bs01dcma
+
+# --- Pico-ITX ---
+Model: SpacemiT K3 Pico ITX
+Compatible: spacemit,k3-pico-itx
+
+Model: spacemit k3 pico-itx board
+Compatible: spacemit,k3-pico-itx
+
+Model: spacemit k3-pico-itx board
+Compatible: spacemit,k3-pico-itx
+
+# --- Com260 IFX ---
+Model: SpacemiT K3 Com260 IFX
+Compatible: spacemit,k3-com260-ifx
+
+Model: spacemit k3 com260 board
+Compatible: spacemit,k3-com260-ifx
+
+Model: spacemit k3_com260_ifx board
+Compatible: spacemit,k3-com260-ifx
+
+Model: spacemit k3 com260 ifx board
+Compatible: spacemit,k3-com260-ifx
+
+# --- 其他板型（沿用上游） ---
+Model: spacemit k3-deepcomputing-fml13v05 board
+Compatible: deepcomputing,fml13v05

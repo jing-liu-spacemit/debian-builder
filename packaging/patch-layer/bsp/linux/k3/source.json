@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/spacemit-com/linux-6.18",
+  "tag": "k3-br-v1.0.11",
+  "tag_object": "60fd8492549b7cd3b62b273248ca166f2d0475dc",
+  "commit": "010bb57f2d13304633364d4e99418d64ac502743",
+  "suffix": "+bsp1",
+  "already_upstream": [
+    {
+      "patch": "bugfix/all/stmmac-take-ownership-of-saved-rx-state-at-poll-entry.patch",
+      "commit": "783c2e9503d2"
+    },
+    {
+      "patch": "bugfix/riscv/spacemit-stmmac-restore-rx-dma-descriptors-on-resume.patch",
+      "commit": "c7fbdbd4acea"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "source": "linux-spacemit",
+  "upstream_version": "6.6.63",
+  "debian_revision": "1+spacemit17",
+  "repository": "https://github.com/spacemit-com/linux-6.6",
+  "branch": "k1-bl-v2.2.y",
+  "commit": "efee05b3553fd3b3821afbee536771dc463263ee",
+  "orig_tarball": {
+    "url": "https://archive.spacemit.com/debian/pool/main/l/linux-spacemit/linux-spacemit_6.6.63.orig.tar.gz",
+    "sha256": "6a55e85f2b0fd2682e5d29d8728bce61ae02d3f9f2a295dfb2045d26d2be739f",
+    "commit": "efee05b3553fd3b3821afbee536771dc463263ee"
+  },
+  "additional_sources": []
+}

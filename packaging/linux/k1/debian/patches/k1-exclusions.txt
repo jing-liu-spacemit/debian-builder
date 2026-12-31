@@ -1,0 +1,45 @@
+K1 / riscv64-only patch series exclusions
+=========================================
+
+Source: https://github.com/spacemit-com/linux-6.6
+Commit: efee05b3553fd3b3821afbee536771dc463263ee
+
+The Debian 6.6.15-2 series is retained as-is except for the single entry
+below.  The file remains in debian/patches and in the original source
+package; only its series entry is omitted for this riscv64-only flavour.
+No generic security or RISC-V fix is dropped.
+
+1. features/x86/x86-make-x32-syscall-support-conditional.patch
+   Reason: x86-only (arch/x86 entry, Kconfig and syscall tables).
+   The K1 target is riscv64; the patch cannot affect it and its context
+   no longer matches the vendor x86 tree.
+   Consequence for riscv64: none.
+
+Restored EFI secure-boot lockdown
+---------------------------------
+features/all/lockdown/efi-lock-down-the-kernel-if-booted-in-secure-boot-mo.patch
+is retained in full and listed in the series.  Only one context line in
+its x86 hunk was refreshed, from dmi_setup(); to the vendor tree's
+x86_init.resources.dmi_setup();.  All functional added/removed lines are
+unchanged.  The patch's generic parts (drivers/firmware/efi/secureboot.c,
+include/linux/security.h, security/lockdown/Kconfig and lockdown.c) are
+therefore built for riscv64: drivers/firmware/efi/Makefile adds
+secureboot.o under CONFIG_EFI, and drivers/firmware/efi/efi-init.c is
+compiled for riscv (Makefile riscv-obj-$(CONFIG_EFI)).  The companion
+arm64-named patch actually touches the common efi-init.c, fdtparams.c,
+libstub/fdt.c and efi.h, so efi_init() calls efi_set_secure_boot() on
+riscv too, passing the secure-boot state from the EFI stub FDT.  The
+merged config has CONFIG_LOCK_DOWN_IN_EFI_SECURE_BOOT=y and
+CONFIG_SECURITY_LOCKDOWN_LSM=y.  This is source-level integration only;
+Secure Boot behaviour has not been tested on hardware.
+
+Context-only refresh (not an exclusion):
+- debian/gitignore.patch
+- bugfix/all/firmware-remove-redundant-log-messages-from-drivers.patch
+- features/all/security-perf-allow-further-restriction-of-perf_event_open.patch
+  These are the three supplied candidates; functional additions/removals are
+  unchanged, only surrounding context is refreshed.
+- debian/Revert-docs-kernel_feat.py-fix-potential-command-inj.patch
+  The 6.6.63 vendor tree uses a raw string for line_regex; the security
+  revert is preserved and only that context line is refreshed.  The moved
+  Documentation/riscv path hunk is replaced by the dedicated RISC-V patch.

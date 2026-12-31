@@ -1,0 +1,15 @@
+For the board kit, follow docs/en/development/firmware_customization.md
+in the builder. The main command on Debian 13 riscv64 is
+  ./builder build-firmware k3 --workspace "$FW_WORK" --component opensbi
+
+The following upstream Debian packaging note applies to a repository with
+upstream tags. The delivered board source is a single snapshot. Building
+that snapshot needs neither git describe nor the snapshot script below.
+
+Upstream git snapshots are produced with:
+
+  ./debian/bin/git-snapshot COMMIT
+
+Which produces an upstream version based on "git describe" output.
+
+ -- Vagrant Cascadian <vagrant@debian.org>, Thu, 30 May 2019 15:02:49 -0700

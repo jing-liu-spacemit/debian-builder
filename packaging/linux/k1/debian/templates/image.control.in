@@ -1,0 +1,20 @@
+Package: linux-image-@abiname@@localversion@
+Meta-Rules-Target: image
+Build-Profiles: <!pkg.linux.nokernel>
+Build-Depends:
+# Seal the delivered image at build time; target installations need no stubble.
+ python3-pefile:native [riscv64],
+# This Architecture: all / Multi-Arch: foreign module must remain unqualified;
+# dpkg rejects the installed Debian 13 package when :native is requested.
+ python3-pyelftools [riscv64],
+ python3-zstandard:native [riscv64],
+# used by debian/rules.real to build udebs
+ kernel-wedge (>= 2.105~),
+# used by kernel-wedge (only on Linux, thus not declared as a dependency)
+ kmod,
+Depends: kmod, linux-base (>= 4.3~), python3 [riscv64], ${misc:Depends}
+Breaks: stubble (<< 14-1+spacemit13) [riscv64]
+Recommends: firmware-linux-free
+Suggests: linux-doc-@version@, debian-kernel-handbook
+Description: Linux @upstreamversion@ for @class@
+ The Linux kernel @upstreamversion@ and modules for use on @longclass@.

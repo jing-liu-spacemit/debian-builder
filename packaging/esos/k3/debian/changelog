@@ -1,0 +1,51 @@
+esos-spacemit (1.0.9+git20261029.spacemit6) UNRELEASED; urgency=medium
+
+  * Prepare the ESOS 7 build for the next five-component update validation.
+    Keep the functional source and pinned ESOS-lite input unchanged; both
+    cores receive K3_ESOS_RELEASE_VERSION explicitly at build time.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 11:35:47 +0800
+
+esos-spacemit (1.0.9+git20261029.spacemit5) UNRELEASED; urgency=medium
+
+  * Mark the compiler, Python build entry point and image tools as native
+    package dependencies. Keep the pinned source assembly and ordinary
+    unsigned build separate from capsule signing.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 01:30:00 +0800
+
+esos-spacemit (1.0.9+git20261029.spacemit4) UNRELEASED; urgency=medium
+
+  * Preserve the running build and release identities for both ESOS cores.
+  * Separate unsigned ordinary package builds from authorized capsule signing.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 29 Oct 2026 10:00:00 +0800
+
+esos-spacemit (1.0.9+git20261026.spacemit3) UNRELEASED; urgency=medium
+
+  * Apply exact source identity handling to the actual build_top.sh package
+    entry point; reject absent, invalid or conflicting commit identities.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 22:45:00 +0800
+
+esos-spacemit (1.0.9+git20261026.spacemit2) UNRELEASED; urgency=medium
+
+  * Expose the executing ESOS build identity through the existing RPMI platform
+    information service, without inventing an ESRT release version.
+  * Avoid NULL copies and zero-byte allocations for absent platform metadata.
+  * Accept an explicit exact source commit for reproducible archive builds.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 22:35:00 +0800
+
+esos-spacemit (1.0.9+git20261021.spacemit1) UNRELEASED; urgency=medium
+
+  * Include signed FMP capsule, signed CAB and verified manifest after the
+    existing ESOS build; package installation does not update firmware.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 21 Oct 2026 23:35:00 +0800
+
+esos-spacemit (1.0.0) resolute-porting; urgency=medium
+
+  * Initial release with source-based compilation
+
+ -- liweizhi <weizhi.li@spacemit.com>  Tue, 07 Jan 2026 16:00:00 +0800

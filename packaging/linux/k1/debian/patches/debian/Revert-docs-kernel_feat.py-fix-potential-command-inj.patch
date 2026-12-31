@@ -1,0 +1,119 @@
+From 4f86519c560fd00b2ab58721cf2943e07107437d Mon Sep 17 00:00:00 2001
+From: Salvatore Bonaccorso <carnil@debian.org>
+Date: Sun, 4 Feb 2024 21:02:11 +0100
+Subject: [PATCH 2/2] Revert "docs: kernel_feat.py: fix potential command
+ injection"
+
+This reverts commit e961f8c6966abbd486ff87549e29e53f3c69b685.
+---
+ Documentation/admin-guide/features.rst        |  2 +-
+ Documentation/arch/arc/features.rst           |  2 +-
+ Documentation/arch/arm/features.rst           |  2 +-
+ Documentation/arch/arm64/features.rst         |  2 +-
+ Documentation/arch/loongarch/features.rst     |  2 +-
+ Documentation/arch/m68k/features.rst          |  2 +-
+ Documentation/arch/mips/features.rst          |  2 +-
+ Documentation/arch/nios2/features.rst         |  2 +-
+ Documentation/arch/openrisc/features.rst      |  2 +-
+ Documentation/arch/parisc/features.rst        |  2 +-
+ Documentation/arch/s390/features.rst          |  2 +-
+ Documentation/arch/sh/features.rst            |  2 +-
+ Documentation/arch/sparc/features.rst         |  2 +-
+ Documentation/arch/x86/features.rst           |  2 +-
+ Documentation/arch/xtensa/features.rst        |  2 +-
+ Documentation/powerpc/features.rst            |  2 +-
+  Documentation/sphinx/kernel_feat.py           | 55 +++++++++++++++----
+ .../zh_CN/arch/loongarch/features.rst         |  2 +-
+ .../translations/zh_CN/arch/mips/features.rst |  2 +-
+ 20 files changed, 63 insertions(+), 30 deletions(-)
+
+diff --git a/Documentation/sphinx/kernel_feat.py b/Documentation/sphinx/kernel_feat.py
+index bdfaa3e4b202..27b701ed3681 100644
+--- a/Documentation/sphinx/kernel_feat.py
++++ b/Documentation/sphinx/kernel_feat.py
+@@ -37,6 +37,8 @@
+ import subprocess
+ import sys
+ 
++from os import path
++
+ from docutils import nodes, statemachine
+ from docutils.statemachine import ViewList
+ from docutils.parsers.rst import directives, Directive
+@@ -74,26 +76,33 @@
+         self.state.document.settings.env.app.warn(message, prefix="")
+ 
+     def run(self):
++
+         doc = self.state.document
+         if not doc.settings.file_insertion_enabled:
+             raise self.warning("docutils: file insertion disabled")
+ 
+         env = doc.settings.env
+-
+-        srctree = os.path.abspath(os.environ["srctree"])
+-
+-        args = [
+-            os.path.join(srctree, 'scripts/get_feat.pl'),
+-            'rest',
+-            '--enable-fname',
+-            '--dir',
+-            os.path.join(srctree, 'Documentation', self.arguments[0]),
+-        ]
++        cwd = path.dirname(doc.current_source)
++        cmd = "get_feat.pl rest --enable-fname --dir "
++        cmd += self.arguments[0]
+ 
+         if len(self.arguments) > 1:
+-            args.extend(['--arch', self.arguments[1]])
++            cmd += " --arch " + self.arguments[1]
+ 
+-        lines = subprocess.check_output(args, cwd=os.path.dirname(doc.current_source)).decode('utf-8')
++        srctree = path.abspath(os.environ["srctree"])
++
++        fname = cmd
++
++        # extend PATH with $(srctree)/scripts
++        path_env = os.pathsep.join([
++            srctree + os.sep + "scripts",
++            os.environ["PATH"]
++        ])
++        shell_env = os.environ.copy()
++        shell_env["PATH"]    = path_env
++        shell_env["srctree"] = srctree
++
++        lines = self.runCmd(cmd, shell=True, cwd=cwd, env=shell_env)
+ 
+         line_regex = re.compile(r"^\.\. FILE (\S+)$")
+ 
+@@ -111,6 +120,30 @@
+ 
+         nodeList = self.nestedParse(out_lines, self.arguments[0])
+         return nodeList
++
++    def runCmd(self, cmd, **kwargs):
++        u"""Run command ``cmd`` and return its stdout as unicode."""
++
++        try:
++            proc = subprocess.Popen(
++                cmd
++                , stdout = subprocess.PIPE
++                , stderr = subprocess.PIPE
++                , **kwargs
++            )
++            out, err = proc.communicate()
++
++            out, err = codecs.decode(out, 'utf-8'), codecs.decode(err, 'utf-8')
++
++            if proc.returncode != 0:
++                raise self.severe(
++                    u"command '%s' failed with return code %d"
++                    % (cmd, proc.returncode)
++                )
++        except OSError as exc:
++            raise self.severe(u"problems with '%s' directive: %s."
++                              % (self.name, ErrorString(exc)))
++        return out
+ 
+     def nestedParse(self, lines, fname):
+         content = ViewList()

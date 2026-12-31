@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/spacemit-com/linux-6.6",
+  "tag": "k1-bl-v2.2.11-release",
+  "tag_object": "31c449aeaad8c7759bc983ca0e26946e5b6746dc",
+  "commit": "31c449aeaad8c7759bc983ca0e26946e5b6746dc",
+  "suffix": "+bsp1",
+  "already_upstream": []
+}

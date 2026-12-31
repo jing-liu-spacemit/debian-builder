@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+printf 'Acme Box %s\n' "$(cat /usr/share/acme-release/version)"

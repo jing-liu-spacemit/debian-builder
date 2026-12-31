@@ -1,0 +1,417 @@
+--- a/debian/bin/buildcheck.py
++++ b/debian/bin/buildcheck.py
+@@ -6,6 +6,37 @@
+ 
+ from debian_linux.config import ConfigCoreDump
+ from debian_linux.debian import Changelog, VersionLinux
++from debian_linux.kconfig import KconfigFile
++
++
++class CheckSetup(object):
++    def __init__(self, config, dir, arch, featureset, flavour):
++        self.dir = dir
++        # Reuse kconfig.py's real merged input, including config.local and overrides.
++        self.input = 'debian/build/config.%s_%s_%s' % (arch, featureset, flavour)
++
++    def __call__(self, out):
++        intended = KconfigFile()
++        with open(self.input) as stream:
++            intended.read(stream)
++        cpu_idle = intended.get('CPU_IDLE')
++        if cpu_idle is None or cpu_idle.value is not False:
++            return 0
++
++        final = KconfigFile()
++        with open(os.path.join(self.dir, '.config')) as stream:
++            final.read(stream)
++        cpu_idle = final.get('CPU_IDLE')
++        if cpu_idle is not None and cpu_idle.value is False:
++            out.write('Resolved kernel configuration keeps CONFIG_CPU_IDLE disabled.\n')
++            return 0
++
++        out.write('Source configuration requires CONFIG_CPU_IDLE=n, but the final configuration differs:\n')
++        for name in ('CPU_IDLE', 'ACPI_PROCESSOR', 'ACPI_PROCESSOR_IDLE'):
++            entry = final.get(name)
++            out.write('  %s\n' % (str(entry) if entry is not None else 'CONFIG_%s=<unset>' % name))
++        out.write('Check Kconfig reverse selects, for example ACPI_PROCESSOR -> ACPI_PROCESSOR_IDLE -> CPU_IDLE.\n')
++        return 1
+ 
+ 
+ class CheckImage(object):
+@@ -93,15 +124,18 @@
+ 
+ 
+ class Main(object):
+-    def __init__(self, dir, arch, featureset, flavour):
++    def __init__(self, dir, arch, featureset, flavour, stage='image'):
+         self.args = dir, arch, featureset, flavour
++        if stage not in ('image', 'setup'):
++            raise ValueError('Unknown build check stage: ' + stage)
++        self.stage = stage
+ 
+         self.config = ConfigCoreDump(open("debian/config.defines.dump", "rb"))
+ 
+     def __call__(self):
+         fail = 0
+ 
+-        for c in (CheckImage, ):
++        for c in ((CheckSetup,) if self.stage == 'setup' else (CheckImage,)):
+             fail |= c(self.config, *self.args)(sys.stdout)
+ 
+         return fail
+--- a/debian/bin/gencontrol.py
++++ b/debian/bin/gencontrol.py
+@@ -37,6 +37,7 @@
+             'parts': config.SchemaItemList(),
+         },
+         'image': {
++            'config-base': str,
+             'configs': config.SchemaItemList(),
+             'check-size': config.SchemaItemInteger(),
+             'check-size-with-dtb': config.SchemaItemBoolean(),
+@@ -538,11 +539,17 @@
+                 return check_config_default(fail, default)
+             return check_config_files(configs)
+ 
+-        kconfig = check_config('config', True)
+-        # XXX: We have no way to override kernelarch-X configs
+-        kconfig.extend(check_config_default(False,
+-                       "kernelarch-%s/config" % config_entry_base['kernel-arch']))
+-        kconfig.extend(check_config("%s/config" % arch, True, arch))
++        flavour_image = self.config.get(('image', arch, None, flavour), {})
++        base_config = flavour_image.get('config-base')
++        if base_config:
++            if not os.path.isfile(base_config):
++                raise RuntimeError(f"{base_config} unavailable")
++            kconfig = [base_config]
++        else:
++            kconfig = check_config('config', True)
++            kconfig.extend(check_config_default(False,
++                           "kernelarch-%s/config" % config_entry_base['kernel-arch']))
++            kconfig.extend(check_config("%s/config" % arch, True, arch))
+         kconfig.extend(check_config("%s/config.%s" % (arch, flavour), False,
+                                     arch, None, flavour))
+         kconfig.extend(check_config("featureset-%s/config" % featureset, False,
+@@ -635,6 +642,16 @@
+             self.abiname = f'{version.linux_upstream}+unreleased'
+         elif self.changelog[0].distribution == 'experimental':
+             self.abiname = f'{version.linux_upstream}'
++        elif self.changelog[0].distribution == 'trixie':
++            self.abiname = f'{version.linux_upstream_full}+deb13'
++            # Keep separate kernel, module and device-tree paths for each
++            # published revision, using the changelog serial as on K3.
++            n = sum(1
++                    for entry in self.changelog
++                    if (entry.version.linux_upstream_full == version.linux_upstream_full
++                        and entry.distribution == 'trixie'))
++            if n > 1:
++                self.abiname += f'+{n-1}'
+         elif version.linux_revision_backports:
+             self.abiname = f'{version.linux_upstream_full}+bpo'
+         else:
+--- a/debian/config/config
++++ b/debian/config/config
+@@ -6899,7 +6899,6 @@
+ ##
+ CONFIG_BT=m
+ CONFIG_BT_BREDR=y
+-CONFIG_BT_HS=y
+ CONFIG_BT_LE=y
+ CONFIG_BT_6LOWPAN=m
+ CONFIG_BT_LEDS=y
+@@ -7799,6 +7798,7 @@
+ ## file: security/lockdown/Kconfig
+ ##
+ CONFIG_SECURITY_LOCKDOWN_LSM=y
++CONFIG_SECURITY_LOCKDOWN_LSM_EARLY=y
+ ## choice: Kernel default lockdown mode
+ CONFIG_LOCK_DOWN_KERNEL_FORCE_NONE=y
+ ## end choice
+--- a/debian/config/defines
++++ b/debian/config/defines
+@@ -1,31 +1,9 @@
+ [base]
+ arches:
+- alpha
+- amd64
+- arm64
+- armel
+- armhf
+- hppa
+- i386
+- ia64
+- m68k
+- mips
+- mips64
+- mips64el
+- mips64r6el
+- mipsel
+- powerpc
+- ppc64
+- ppc64el
+  riscv64
+- s390x
+- sh4
+- sparc64
+- x32
+ compiler: gcc-13
+ featuresets:
+  none
+- rt
+ 
+ [build]
+ # Disable code signing by default; this can be overridden per-architecture
+--- a/debian/copyright
++++ b/debian/copyright
+@@ -289,3 +289,66 @@
+      WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+      FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+      OTHER DEALINGS IN THE SOFTWARE.
++
++Files: debian/lib/stubble/*
++Copyright: 2017 Max Resch <resch.max@gmail.com>
++           2012 <James.Bottomley@HansenPartnership.com>
++           2007-2022 Free Software Foundation, Inc.
++           2024 Nikita Travkin <nikita@trvn.ru>
++           2019, Linaro. All rights reserved.
++           1991, 1999 Free Software Foundation, Inc.
++           2017 Max Resch <resch.max@gmail.com>
++           2012 <James.Bottomley@HansenPartnership.com>
++           2025 Canonical Ltd.
++License: LGPL-2.1+
++
++Files: debian/lib/stubble/include/chid.h
++       debian/lib/stubble/chid.c
++Copyright: 2024 Nikita Travkin <nikita@trvn.ru>
++License: BSD-3-clause
++ Redistribution and use in source and binary forms, with or without
++ modification, are permitted provided that the following conditions
++ are met:
++ 1. Redistributions of source code must retain the above copyright
++    notice, this list of conditions and the following disclaimer.
++ 2. Redistributions in binary form must reproduce the above copyright
++    notice, this list of conditions and the following disclaimer in the
++    documentation and/or other materials provided with the distribution.
++ 3. Neither the name of the University nor the names of its contributors
++    may be used to endorse or promote products derived from this software
++    without specific prior written permission.
++ .
++ THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND
++ ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ ARE DISCLAIMED.  IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE
++ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ SUCH DAMAGE.
++
++Files: debian/lib/stubble/include/sha1.h
++       debian/lib/stubble/sha1.c
++Copyright: n/a
++License: public-domain
++ These files are in the public domain.
++
++License: LGPL-2.1+
++ This program is free software; you can redistribute it and/or modify
++ it under the terms of the GNU Lesser General Public License as published by
++ the Free Software Foundation; either version 2.1, or (at your option)
++ any later version.
++ .
++ This program is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU Lesser General Public License for more details.
++ .
++ You should have received a copy of the GNU Lesser General Public
++ License along with this library; if not, see <https://www.gnu.org/licenses/>.
++ .
++ On Debian systems, the complete text of the GNU Lesser General Public
++ License version 2.1 can be found in ‘/usr/share/common-licenses/LGPL-2.1’.
+--- a/debian/patches/bugfix/all/firmware-remove-redundant-log-messages-from-drivers.patch
++++ b/debian/patches/bugfix/all/firmware-remove-redundant-log-messages-from-drivers.patch
+@@ -53,7 +53,7 @@
+  	pt_rom_version = get_unaligned_le32(firmware->data +
+  					    firmware->size - 8);
+ @@ -444,10 +442,8 @@ static int ath3k_load_syscfg(struct usb_
+- 		le32_to_cpu(fw_version.rom_version), clk_value, ".dfu");
++ 		 le32_to_cpu(fw_version.rom_version), clk_value, ".dfu");
+  
+  	ret = request_firmware(&firmware, filename, &udev->dev);
+ -	if (ret < 0) {
+--- a/debian/patches/debian/gitignore.patch
++++ b/debian/patches/debian/gitignore.patch
+@@ -4,6 +4,7 @@
+ Forwarded: not-needed
+ 
+ [bwh: Tweak further for pure git]
++[SpacemiT: Preserve vendor user_headers and refresh the final hunk context.]
+ 
+ Index: linux/.gitignore
+ ===================================================================
+@@ -40,10 +41,11 @@
+  #
+  # Generated include files
+  #
+-@@ -170,3 +153,10 @@ sphinx_*/
++@@ -170,4 +153,11 @@ sphinx_*/
+  
+  # Rust analyzer configuration
+  /rust-project.json
++ user_headers
+ +
+ +#
+ +# Debian packaging: ignore everything at the top level, since it isn't
+--- a/debian/patches/features/all/lockdown/efi-lock-down-the-kernel-if-booted-in-secure-boot-mo.patch
++++ b/debian/patches/features/all/lockdown/efi-lock-down-the-kernel-if-booted-in-secure-boot-mo.patch
+@@ -33,7 +33,7 @@
+ +	efi_set_secure_boot(boot_params.secure_boot);
+ +
+  	reserve_ibft_region();
+- 	dmi_setup();
++ 	x86_init.resources.dmi_setup();
+  
+ @@ -1192,8 +1194,6 @@ void __init setup_arch(char **cmdline_p)
+  	/* Allocate bigger log buffer */
+--- a/debian/patches/features/all/security-perf-allow-further-restriction-of-perf_event_open.patch
++++ b/debian/patches/features/all/security-perf-allow-further-restriction-of-perf_event_open.patch
+@@ -75,6 +75,6 @@
+ +	  perf_event_open syscall will be permitted unless it is
+ +	  changed.
+ +
+- config SECURITY
+- 	bool "Enable different security models"
+- 	depends on SYSFS
++ choice
++ 	prompt "Allow /proc/pid/mem access override"
++ 	default PROC_MEM_ALWAYS_FORCE
+--- a/debian/patches/series
++++ b/debian/patches/series
+@@ -73,9 +73,9 @@
+ 
+ # Arch features
+ features/x86/x86-memtest-WARN-if-bad-RAM-found.patch
+-features/x86/x86-make-x32-syscall-support-conditional.patch
+ 
+ # Miscellaneous bug fixes
++bugfix/all/alsa-seq-check-ump-support-for-midi-version-change.patch
+ bugfix/all/disable-some-marvell-phys.patch
+ bugfix/all/fs-add-module_softdep-declarations-for-hard-coded-cr.patch
+ debian/Revert-docs-kernel_feat.py-fix-potential-command-inj.patch
+@@ -115,5 +115,16 @@
+ 
+ # debian-installer fixes
+ bugfix/powerpc/fbdev-offb-Update-expected-device-name.patch
++features/all/k1-riscv-doc-features-path.patch
+ 
+ # ABI maintenance
++
++# Resolve vendor platform options in separate output trees.
++bugfix/all/rtl8852bs-resolve-platform-mk-in-o-eq-builds.patch
++bugfix/all/bcmdhd-resolve-include-path-in-o-eq-builds.patch
++
++# Keep the boot NOR shared with UEFI runtime services firmware-owned.
++features/riscv/k1-reserve-boot-nor-for-uefi-runtime.patch
++
++# Expose the K1 EDK2 SMBIOS table (DMI vendor identity for fwupd).
++features/riscv/riscv-dmi-add-smbios-dmi-support.patch
+--- a/debian/rules.d/scripts/mod/Makefile.real
++++ b/debian/rules.d/scripts/mod/Makefile.real
+@@ -5,7 +5,8 @@
+ wrapperdir = $(top_rulesdir)/$(OUTDIR)
+ CFLAGS += -I $(CURDIR)/real-$(TYPE) -I $(wrapperdir)/real-$(TYPE)
+ 
+-modpost.real-$(TYPE): file2alias.real-$(TYPE).o modpost.real-$(TYPE).o sumversion.real-$(TYPE).o
++# Match the vendor/stable kernel's modpost object list, including symbol lookup.
++modpost.real-$(TYPE): file2alias.real-$(TYPE).o modpost.real-$(TYPE).o sumversion.real-$(TYPE).o symsearch.real-$(TYPE).o
+ 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+ 
+ %.real-$(TYPE).o: $(SOURCEDIR)/%.c real-$(TYPE)/devicetable-offsets.h
+--- a/debian/rules.real
++++ b/debian/rules.real
+@@ -70,6 +70,7 @@
+ $(BUILD_DIR)/config.$(ARCH)_$(FEATURESET)_$(FLAVOUR): $(KCONFIG)
+ 	mkdir -p '$(dir $@)'
+ 	debian/bin/kconfig.py '$@' $(KCONFIG) $(KCONFIG_OPTIONS) \
++		-o MODULE_SIG_KEY=\"output/signing_key.pem\" \
+ 		$(call if_profile, pkg.linux.nokerneldbginfo pkg.linux.quick,-o DEBUG_INFO_NONE=y -o DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=n)
+ 
+ define copy_source
+@@ -166,12 +167,16 @@
+ 	echo 'DEBIAN_KERNEL_NO_CC_VERSION_CHECK = y' >> '$(DIR)/.kernelvariables'
+ 	+$(MAKE_CLEAN) -C '$(SOURCE_DIR)' O='$(CURDIR)/$(DIR)' listnewconfig
+ 	+yes "" | $(MAKE_CLEAN) -C '$(SOURCE_DIR)' O='$(CURDIR)/$(DIR)' oldconfig >/dev/null
++	debian/bin/buildcheck.py $(DIR) $(ARCH) $(FEATURESET) $(FLAVOUR) setup
+ 	@$(stamp)
+ 
+ $(STAMPS_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR): DIR=$(BUILD_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR)
+ $(STAMPS_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR): $(STAMPS_DIR)/setup_$(ARCH)_$(FEATURESET)_$(FLAVOUR)
+ 
+ $(STAMPS_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR):
++# Use a fixed public certificate so the build does not generate a new key.
++# See debian/certs/README.spacemit-module-signing for local module signing.
++	install -D -m644 debian/certs/spacemit-module-signing.pem $(DIR)/output/signing_key.pem
+ 	+$(MAKE_CLEAN) -C '$(DIR)'
+ 	debian/bin/buildcheck.py $(DIR) $(ARCH) $(FEATURESET) $(FLAVOUR)
+ 	@$(stamp)
+@@ -186,7 +191,8 @@
+ # This is the unprocessed ELF image, so we need to strip debug symbols
+ 	$(CROSS_COMPILE)strip --strip-debug $(INSTALL_DIR)/boot/$(IMAGE_INSTALL_STEM)-$(REAL_VERSION)
+ endif
+-	+$(MAKE_CLEAN) -C $(DIR) modules_install DEPMOD='$(CURDIR)/debian/bin/no-depmod' INSTALL_MOD_PATH='$(CURDIR)/$(INSTALL_DIR)' INSTALL_MOD_STRIP=1
++# Leave locally built modules unsigned.
++	+$(MAKE_CLEAN) -C $(DIR) modules_install DEPMOD='$(CURDIR)/debian/bin/no-depmod' INSTALL_MOD_PATH='$(CURDIR)/$(INSTALL_DIR)' INSTALL_MOD_STRIP=1 cmd_sign=
+ ifneq ($(filter arm64 armel armhf mipsel mips64el mipsr6 mipsr6el mips64r6 mips64r6el riscv64,$(ARCH)),)
+ 	+$(MAKE_CLEAN) -C $(DIR) dtbs
+ 	+$(MAKE_CLEAN) -C $(DIR) dtbs_install INSTALL_DTBS_PATH='$(CURDIR)/$(DT_INSTALL_DIR)'
+@@ -219,6 +225,7 @@
+ 
+ define dh_binary_post
+ 	dh_install $(DH_INSTALL_ARGS)
++	$(if $(STUBBLE_IMAGE),python3 debian/bin/stubble-image.py seal --package-root '$(DESTDIR)' --release '$(REAL_VERSION)' --source debian/lib/stubble --work '$(BUILD_DIR)/stubble' --compiler '$(CROSS_COMPILE)gcc')
+ 	dh_installdocs $(if $(INSTALLDOCS_LINK_DOC),--link-doc=$(INSTALLDOCS_LINK_DOC))
+ 	dh_installchangelogs
+ 	dh_installexamples
+@@ -390,6 +397,7 @@
+ build_image: $(STAMPS_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR)
+ 
+ binary_image: REAL_VERSION = $(ABINAME)$(LOCALVERSION)
++binary_image: STUBBLE_IMAGE = $(and $(filter riscv64,$(ARCH)),$(filter k1 k3-uefi,$(FLAVOUR)))
+ binary_image: INSTALL_DIR = $(DESTDIR)/boot
+ binary_image: DIR = $(BUILD_DIR)/build_$(ARCH)_$(FEATURESET)_$(FLAVOUR)
+ binary_image: DIR2 = $(BUILD_DIR)/install_$(ARCH)_$(FEATURESET)_$(FLAVOUR)
+--- a/debian/templates/image.postinst.in
++++ b/debian/templates/image.postinst.in
+@@ -7,6 +7,19 @@
+     exit 0
+ fi
+ 
++case "$version" in *-k1|*-k3-uefi)
++# Old runtime sealing would wrap this package's already sealed image again.
++# APT can upgrade the optional tools package or remove it; dpkg must not silently
++# continue through an old hook merely because its package was deconfigured.
++if [ -e /etc/kernel/postinst.d/zz-stubble ]; then
++    echo 'Upgrade stubble to 14-1+spacemit13 or remove it before configuring this kernel.' >&2
++    exit 1
++fi
++# Configuration is shell syntax; the migration evaluates it once and leaves
++# systems without the retired project boot policy untouched.
++python3 "/usr/lib/linux-image-$version/migrate-stubble-grub.py"
++;; esac
++
+ depmod $version
+ 
+ if [ -f /lib/modules/$version/.fresh-install ]; then
+--- a/debian/templates/source.control.in
++++ b/debian/templates/source.control.in
+@@ -32,6 +32,8 @@
+  lz4 [amd64 arm64] <!pkg.linux.nokernel>,
+ # used for bft debug info
+  pahole <!pkg.linux.nokernel> | dwarves:native (>= 1.16~) <!pkg.linux.nokernel>,
++# used by upstream arch/riscv to build the vendor FIT images (mkimage)
++ u-boot-tools [riscv64] <!pkg.linux.nokernel>,
+ Rules-Requires-Root: no
+ Vcs-Git: https://salsa.debian.org/kernel-team/linux.git
+ Vcs-Browser: https://salsa.debian.org/kernel-team/linux

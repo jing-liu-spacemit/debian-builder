@@ -1,0 +1,3 @@
+u-boot.itb usr/lib/u-boot/spacemit
+tools/logos/bianbu.bmp boot
+debian/spacemit-boot-device.sh usr/share/u-boot-spacemit

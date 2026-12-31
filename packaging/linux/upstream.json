@@ -1,0 +1,17 @@
+{
+  "k1": {
+    "name": "linux_6.6.15-2.debian.tar.xz",
+    "url": "https://snapshot.debian.org/file/06507c1c2047fae211acf5155c3537807dd18e41",
+    "sha256": "3378e2d56ea472bc29e922d2c00a2c8e6ee307e3bdd973a1e39cb5d9f6942b2e"
+  },
+  "k3": {
+    "name": "linux_6.18.3-1.debian.tar.xz",
+    "url": "https://snapshot.debian.org/file/57712a75df0c64e27482d6cb19d5aebfe6289e84",
+    "sha256": "ecf0fbd96248acf06c42f1310b8038c6d3c0bb998006f2c778e7ae6616434080"
+  },
+  "stubble": {
+    "name": "stubble-2af62ba955219fe461ab5d9b04ecea0715021d2b.tar.gz",
+    "url": "https://codeload.github.com/ubuntu/stubble/tar.gz/2af62ba955219fe461ab5d9b04ecea0715021d2b",
+    "sha256": "6efa5192e3c0ad8ed74a12c729ad27517bd7ba3c1b69a871a3f67e4e9da4122c"
+  }
+}

@@ -1,0 +1,155 @@
+Description: Keep the K1 boot NOR reserved for UEFI runtime services
+ The MUSE-Pi-Pro boot NOR also stores EDK2 variables and fault-tolerant
+ write state. Linux must not bind, reset or autosuspend that controller
+ while UEFI runtime variable services use it.
+ Reserve only the explicitly marked boot controller on EFI boots, before
+ any driver hardware access, and hold the two QSPI clock gates and their
+ Linux-declared current parent rates. Retain the ordinary non-EFI recovery
+ and unmarked data-flash paths, and do not change the selected rates.
+Author: weizhi.li <weizhi.li@spacemit.com>
+Origin: vendor, local K1 firmware-update integration
+Forwarded: no
+Last-Update: 2026-11-05
+
+diff --git a/arch/riscv/boot/dts/spacemit/k1-x_MUSE-Pi-Pro.dts b/arch/riscv/boot/dts/spacemit/k1-x_MUSE-Pi-Pro.dts
+index eb5d81b38..873d26f69 100644
+--- a/arch/riscv/boot/dts/spacemit/k1-x_MUSE-Pi-Pro.dts
++++ b/arch/riscv/boot/dts/spacemit/k1-x_MUSE-Pi-Pro.dts
+@@ -954,7 +954,14 @@ &imggpu {
+ 	status = "okay";
+ };
+ 
++/* EDK2 keeps this board's boot NOR for runtime variables. The U-Boot
++ * recovery path still uses the ordinary Linux driver when EFI is absent. */
++&ccu {
++	protected-clocks = <CLK_QSPI CLK_QSPI_BUS>;
++};
++
+ &qspi {
++	spacemit,uefi-runtime-owner;
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pinctrl_qspi>;
+ 	status = "okay";
+diff --git a/drivers/clk/spacemit/ccu-spacemit-k1x.c b/drivers/clk/spacemit/ccu-spacemit-k1x.c
+index 40d1395be..e52d99f04 100644
+--- a/drivers/clk/spacemit/ccu-spacemit-k1x.c
++++ b/drivers/clk/spacemit/ccu-spacemit-k1x.c
+@@ -8,6 +8,7 @@
+ 
+ #include <linux/clk-provider.h>
+ #include <linux/clk.h>
++#include <linux/efi.h>
+ #include <linux/io.h>
+ #include <linux/module.h>
+ #include <linux/of_address.h>
+@@ -1754,6 +1755,67 @@ int ccu_common_init(struct clk_hw * hw, struct spacemit_k1x_clk *clk_info)
+ 	return 0;
+ }
+ 
++/* Firmware cannot take a Linux clock reference when its runtime SPI driver
++ * runs. Hold only the explicitly owned boot-controller clocks for the kernel
++ * lifetime; enabling and rate exclusivity also protect their current parents.
++ * Never change the firmware-selected rate or disable a successful reservation. */
++static struct clk *firmware_qspi_clocks[2];
++
++static int spacemit_preserve_uefi_qspi_clocks(struct device_node *node,
++					  struct clk_hw_onecell_data *hw_clks)
++{
++	struct device_node *qspi;
++	u32 ids[2];
++	bool owned = false;
++	int i, ret;
++
++	if (!efi_enabled(EFI_BOOT))
++		return 0;
++
++	for_each_compatible_node(qspi, NULL, "spacemit,k1x-qspi") {
++		if (of_device_is_available(qspi) &&
++		    of_property_read_bool(qspi, "spacemit,uefi-runtime-owner")) {
++			owned = true;
++			of_node_put(qspi);
++			break;
++		}
++	}
++	if (!owned)
++		return 0;
++
++	/* This platform contract reserves exactly the two reviewed QSPI gates,
++	 * not every clock and not an unmarked independent flash controller. */
++	ret = of_property_count_u32_elems(node, "protected-clocks");
++	if (ret != ARRAY_SIZE(ids))
++		return -EINVAL;
++	ret = of_property_read_u32_array(node, "protected-clocks", ids, ARRAY_SIZE(ids));
++	if (ret || ids[0] == ids[1] ||
++	    (ids[0] != CLK_QSPI && ids[0] != CLK_QSPI_BUS) ||
++	    (ids[1] != CLK_QSPI && ids[1] != CLK_QSPI_BUS))
++		return -EINVAL;
++
++	for (i = 0; i < ARRAY_SIZE(ids); i++) {
++		struct clk *clk;
++
++		if (ids[i] >= hw_clks->num || !hw_clks->hws[ids[i]])
++			return -EINVAL;
++		clk = clk_hw_get_clk(hw_clks->hws[ids[i]], "uefi-runtime-qspi");
++		if (IS_ERR(clk))
++			return PTR_ERR(clk);
++		ret = clk_prepare_enable(clk);
++		if (ret) {
++			clk_put(clk);
++			return ret;
++		}
++		firmware_qspi_clocks[i] = clk;
++		ret = clk_rate_exclusive_get(clk);
++		if (ret)
++			return ret;
++	}
++	pr_info("K1 QSPI clocks and current parent rates reserved for UEFI runtime\n");
++	return 0;
++}
++
+ int spacemit_ccu_probe(struct device_node *node, struct spacemit_k1x_clk *clk_info,
+ 		    struct clk_hw_onecell_data *hw_clks)
+ {
+@@ -1781,6 +1843,14 @@ int spacemit_ccu_probe(struct device_node *node, struct spacemit_k1x_clk *clk_in
+ 	if (ret)
+ 		goto err_clk_unreg;
+ 
++	ret = spacemit_preserve_uefi_qspi_clocks(node, hw_clks);
++	if (ret) {
++		/* Keep registered clocks and any already enabled reservation alive.
++		 * A failed ownership setup must be investigated before runtime I/O. */
++		pr_crit("K1 UEFI QSPI clock reservation failed: %d\n", ret);
++		return ret;
++	}
++
+ 	//enable some clocks
+ 	spacemit_clocks_enable(bootup_enable_clk_table, ARRAY_SIZE(bootup_enable_clk_table));
+ 
+diff --git a/drivers/spi/spi-k1x-qspi.c b/drivers/spi/spi-k1x-qspi.c
+index b2610ed72..0212f28a1 100644
+--- a/drivers/spi/spi-k1x-qspi.c
++++ b/drivers/spi/spi-k1x-qspi.c
+@@ -13,6 +13,7 @@
+ #include <linux/dmaengine.h>
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
++#include <linux/efi.h>
+ #include <linux/errno.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+@@ -1419,6 +1420,15 @@ static int k1x_qspi_probe(struct platform_device *pdev)
+ 	u32 qspi_bus_num = 0;
+ 	int host_irq = 0;
+ 
++	/* Do not reset, reconfigure or runtime-suspend the controller shared
++	 * with firmware variable services. Independent data flash and the
++	 * non-EFI recovery path retain their ordinary Linux ownership. */
++	if (efi_enabled(EFI_BOOT) &&
++	    of_property_read_bool(np, "spacemit,uefi-runtime-owner")) {
++		dev_info(dev, "reserved for UEFI runtime firmware access\n");
++		return -ENODEV;
++	}
++
+ 	ctlr = spi_alloc_master(&pdev->dev, sizeof(struct k1x_qspi));
+ 	if (!ctlr)
+ 		return -ENOMEM;

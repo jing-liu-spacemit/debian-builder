@@ -1,0 +1,17 @@
+From: Debian BSP <debian-bsp@spacemit.com>
+Subject: docs/riscv: fix kernel-feat path after Documentation/arch move
+Forwarded: not-needed
+
+The 6.6.63 vendor tree has Documentation/riscv moved to
+Documentation/arch/riscv.  Apply the Debian kernel-feat path fix to the
+current location so RISC-V feature documentation keeps building with the
+Debian kernel_feat directive.
+
+---
+--- a/Documentation/arch/riscv/features.rst
++++ b/Documentation/arch/riscv/features.rst
+@@ -1,3 +1,3 @@
+ .. SPDX-License-Identifier: GPL-2.0
+ 
+-.. kernel-feat:: features riscv
++.. kernel-feat:: $srctree/Documentation/features riscv

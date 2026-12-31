@@ -1,0 +1,59 @@
+#!/usr/bin/make -f
+
+export ARCH=riscv
+
+# This package only targets RISC-V, so default to the standard Debian/Ubuntu
+# cross prefix, which is also correct for native builds.
+export CROSS_COMPILE ?= riscv64-linux-gnu-
+
+# Enable verbose build by default, disable when terse is specified.
+ifeq (,$(filter terse,$(DEB_BUILD_OPTIONS)))
+VERBOSE=1
+else
+VERBOSE=0
+endif
+
+# get the commit ID
+COMMIT_ID := $(shell python3 debian/source-identity.py 2>/dev/null)
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	set -eu; source_commit="$$(python3 debian/source-identity.py)"; \
+		defconfig=k3_defconfig; version="$${K3_OPENSBI_RELEASE_VERSION:-}"; \
+		if [ -n "$$version" ]; then \
+			case "$$version" in *[!0-9]*|0*) echo 'invalid OpenSBI release version' >&2; exit 1;; esac; \
+			[ "$${#version}" -le 10 ] && [ "$$version" -le 2147483647 ]; \
+			tmp="$$(mktemp platform/generic/configs/k3_release_XXXXXXXX_defconfig)"; \
+			trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+			cp platform/generic/configs/k3_defconfig "$$tmp"; \
+			printf '\nCONFIG_PLATFORM_SPACEMIT_K3_RELEASE_VERSION=%s\n' "$$version" >> "$$tmp"; \
+			defconfig="$$(basename "$$tmp")"; \
+		fi; \
+		PATH="$(CURDIR)/debian/build-tools:$$PATH" $(MAKE) \
+		V=$(VERBOSE) \
+		OPENSBI_VERSION_GIT="$$source_commit" \
+		PLATFORM_DEFCONFIG="$$defconfig" \
+		PLATFORM=generic && \
+		python3 debian/firmware/build-receipt.py capture --source-commit "$$source_commit"
+
+override_dh_auto_test:
+	python3 debian/test-source-identity.py -v
+	python3 debian/firmware/test-build-receipt.py -v
+	python3 debian/firmware/test-boot-identity.py
+	python3 debian/firmware/test-cci-map.py
+
+override_dh_auto_clean:
+	$(MAKE) clean
+
+override_dh_gencontrol:
+	echo "misc:CommitId=${COMMIT_ID}" >> debian/opensbi-spacemit.substvars
+	dh_gencontrol
+
+override_dh_installdocs:
+	dh_installdocs --exclude=doxygen.cfg
+
+override_dh_install:
+	chmod -x build/platform/generic/firmware/fw_*.bin
+	dh_install

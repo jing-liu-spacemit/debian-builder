@@ -1,0 +1,4 @@
+#!/bin/sh
+# scripts/env2string.awk iterates an associative array. Preserve the
+# environment order used by the release build, independently of host awk.
+exec /usr/bin/mawk "$@"

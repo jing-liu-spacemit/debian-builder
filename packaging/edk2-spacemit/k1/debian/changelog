@@ -1,0 +1,156 @@
+edk2-spacemit (0.0.25+spacemitk1) trixie; urgency=medium
+
+  * Sync edk2-platforms 629c1b06241e. Propagate block transfer errors,
+    bound write completion polling and handle zero clock requests.
+  * Limit SD initialization to two attempts per insertion so that an
+    unresponsive slot cannot stall boot from eMMC.
+  * Set the default K1 EDK2 firmware version to 25.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Fri, 18 Dec 2026 01:33:03 +0800
+
+edk2-spacemit (0.0.24+spacemitk1) trixie; urgency=medium
+
+  * Import the K1 MmcDxe fix from edk2-platforms ad8ebe4bf0ea.
+    Retry card initialization after failure, propagate CMD7 and CMD8
+    errors and prevent the timer from re-entering the same host.
+  * Set the default K1 EDK2 firmware version to 24.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 17 Dec 2026 00:28:18 +0800
+
+edk2-spacemit (0.0.22+spacemitk1) trixie; urgency=medium
+
+  * Backport Gerrit 24977 patch set 2 to the K1 SdHostDxe driver.
+    Initialize the SD command result and check transfer completion after PIO
+    reads so eMMC read errors are reported during boot.
+  * Advance the default EDK2 firmware version to 22.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Fri, 27 Nov 2026 10:18:00 +0800
+
+edk2-spacemit (0.0.21+spacemitk1) trixie; urgency=medium
+
+  * Import the upstream platform boot manager and its GenericBdsLib dependencies
+    from Gerrit 24770 patch set 2 (465946db5060968b370db0e2bf215bc63b937692).
+  * Enable the existing driver on MUSE-Pi-Pro to discard stale firmware-volume
+    entries and apply the upstream boot-category order. Keep other platform
+    drivers, suspend paths and the production Capsule root unchanged.
+  * Advance the default package and numeric EDK2 version beyond delivered 20.
+    This is an internal boot-order candidate, not a published firmware baseline.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Tue, 17 Nov 2026 18:30:00 +0800
+
+edk2-spacemit (0.0.18+spacemitk1) trixie; urgency=medium
+
+  * Report each verified 4 KiB K1 NOR write through the shared platform
+    progress helper and the upstream BootLogoUpdateProgress implementation.
+  * Verify retained progress code in each actual FMP link output and bind
+    its ELF-to-PE conversion to the delivered firmware module bytes.
+    Preserve retained ELF evidence through Debian package post-processing.
+    Replaying the same inputs from another directory validates the recorded
+    workspace and permits only the exact GenFw CodeView input-path change.
+  * Advance the compiled EDK2 numeric version to 18. Installation continues
+    to deliver files only; hardware upgrade and display validation are separate.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 12 Nov 2026 12:00:00 +0800
+
+edk2-spacemit (0.0.17+spacemitk1) trixie; urgency=medium
+
+  * Switch the K1 FMP capsule trust root to the SpacemiT production
+    capsule root (DER SHA-256
+    50887bc0e87e58ca2068132dfb42f84921d6658215e6afd18b4b11f083a8971d).
+  * Import edk2-platforms bfaa04c9: validate OpenSBI and EDK2 FIT payloads
+    from an aligned copy. FmpDxe passes the payload after a variable-length
+    PKCS#7 certificate and libfdt rejects an unaligned tree, so earlier
+    builds refused signed capsules with status 0x1905.
+  * Advance the compiled EDK2 numeric version to 17, the version validated
+    by an fwupd upgrade from 16.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Sat, 07 Nov 2026 01:49:45 +0800
+
+edk2-spacemit (0.0.13+spacemitk1) trixie; urgency=medium
+
+  * Advance the compiled EDK2 numeric version to 13 for the next genuine
+    three-component upgrade from the initial version-12 candidate.
+  * Retain the exact K1 core, platform, public trust root and lowest supported
+    version. SPL/OpenSBI running versions still come from their boot handoff;
+    version-2 producer binaries must be built separately before packaging.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 00:01:00 +0000
+
+edk2-spacemit (0.0.12+spacemitk1) trixie; urgency=medium
+
+  * Preserve existing standalone boot options when allocating a new number.
+  * Consume the executing K1 SPL/OpenSBI version handoff; keep ESOS external.
+  * Enable three authenticated NOR update resources for internal review with
+    the public review root. Preserve variable/FTW storage during EDK2 updates
+    and propagate SPI failures. BootInfo and EC updates remain disabled.
+  * Use EDK2 numeric firmware version 12 and record actual FIT/FD modules,
+    generated version PCDs and embedded public trust bytes after building.
+  * Run the real boot-option allocator regression and retain build evidence
+    in the binary package. Installation still only delivers files.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 00:00:00 +0000
+
+edk2-spacemit (0.0.11+spacemitk1) trixie; urgency=medium
+
+  * Establish the K1 maintenance package using the verified opensource EDK2
+    core and the MUSE-Pi-Pro APMU mapping from the K1 platform maintenance line.
+  * Materialize all 13 exact nested source paths and record their origins,
+    archive hashes and materialized tree hashes in debian/vendor/.
+  * Preserve the K1 FIT/raw FD paths, local Python shim and bounded build retry.
+    Installing this package only delivers files; it does not flash hardware.
+
+ -- liweizhi <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 04:00:00 +0000
+
+edk2-spacemit (0.0.10+spacemitk1review3) resolute; urgency=medium
+
+  * K1 review candidate 3: replace the nine nested components that were still
+    taken from the K3 vendored copies with their exact upstream objects.
+    All 13 gitlink paths now come from git-archive exports whose size and
+    SHA256 match source-manifest-all12.json (verified in this container):
+    mipisyst 9a5411df, libspdm 60a79b53, openssl 6a26f821, opensbi a731c7e3,
+    cmocka 1cc9cde3, oniguruma abfc8ff8, brotli f4153a09 (two paths),
+    jansson e9ebfa7e, googletest 86add134, subhook 83d4e1eb, pylibfdt cfff8054,
+    mbedtls 8c892249.
+  * The package is now built from a clean export of this branch only; no
+    component is sourced from outside the tree.
+  * Review only: no postinst, no dd, no flash, no U-Boot environment change.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 11:00:00 +0000
+
+edk2-spacemit (0.0.10+spacemitk1review2) resolute; urgency=medium
+
+  * K1 review candidate 2: flatten the real K1 vendor trees into the branch
+    instead of leaving the parent commit's K3 trees in place.
+    - edk2/ now holds vendor/k1-release 35bd666afd7f19e5fc4e6471c7f2976417a6bda8
+    - edk2-platforms/ now holds vendor/k1-release
+      1e64d08595acb5c71d4416a1b2fa2acc8ee71041
+  * Vendor the nested components the K1 trees pin as gitlinks, complete rather
+    than include-only. Exact upstream objects delivered by the firmware
+    maintainers: mipisyst 9a5411df, libspdm 60a79b53, openssl 6a26f821,
+    opensbi a731c7e3. The remaining nine (brotli x2, mbedtls, oniguruma,
+    libfdt, jansson, cmocka, googletest, subhook) are taken from the K3
+    vendored copies in this repository; identity against the pinned SHAs is
+    recorded as unproven in debian/K1-VENDOR-SOURCES.txt.
+  * Keep the bounded retry in debian/k1-edk2-build.sh: only the DEBUG/<Name>.efi
+    -> FV/Ffs/<GUID><Name>/<Name>.offset dependency is retried, everything else
+    exits 1, one log per round.
+  * Review only: no postinst, no dd, no flash, no U-Boot environment change.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 10:20:00 +0000
+
+edk2-spacemit (0.0.10+spacemitk1review1) resolute; urgency=medium
+
+  * K1 review candidate: build the MUSE-Pi-Pro platform instead of K3.
+  * Vendor edk2 at vendor/k1-release 35bd666afd7f19e5fc4e6471c7f2976417a6bda8
+    and edk2-platforms at vendor/k1-release
+    1e64d08595acb5c71d4416a1b2fa2acc8ee71041.
+  * Point PLATFORM_DSC at Platform/Spacemit/K1/MUSE-Pi-Pro and FIT_OUTPUT at
+    fitimage/MUSE-Pi-Pro/MUSE-Pi-Pro.itb; also ship the raw MUSE-PI-PRO.fd.
+  * Provide a build-local `python` shim so the platform POSTBUILD hook works on
+    a python3-only system, without patching the firmware description.
+  * Rename the binary package to edk2-spacemit-k1, install to
+    /usr/lib/uefi/spacemit/k1/, and drop the K3-only runtime dependencies
+    (kmod, u-boot-spl-spacemit).
+  * Review only: no postinst, no dd, no flash, no U-Boot environment change.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Sun, 25 Oct 2026 23:50:00 +0000

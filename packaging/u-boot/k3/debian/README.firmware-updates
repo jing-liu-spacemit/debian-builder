@@ -1,0 +1,7 @@
+Firmware updates for SpacemiT Debian 13 v1.0.1
+=============================================
+
+Use the board-specific source kit and the builder guide in docs/en/development/.
+Start with firmware_customization.md. For an independent product, follow firmware_identity.md
+and firmware_updates.md to select board identifiers and plan signing, testing and recovery.
+Compiling or packaging firmware neither installs an update nor proves that it boots.

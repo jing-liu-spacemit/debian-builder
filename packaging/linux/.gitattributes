@@ -1,0 +1,5 @@
+# A diff can include blank context lines and indented make recipes.
+/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+/*/debian.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+# This is a prefix. Keep its blank separator before Debian's first entry.
+/*/debian/changelog whitespace=-blank-at-eof

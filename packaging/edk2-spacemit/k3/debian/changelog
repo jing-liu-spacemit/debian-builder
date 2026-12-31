@@ -1,0 +1,236 @@
+edk2-spacemit (0.0.58) trixie; urgency=medium
+
+  * K3 MUSE-Pico: align the QSPI pin configuration with U-Boot
+    (Gerrit 26381, patch set 1).
+  * Recognize the Fudan Micro FM25LQ128I3 SPI NOR flash
+    (Gerrit 26382, patch set 1).
+  * Advance the default K3 firmware version to 58.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 28 Dec 2026 10:43:45 +0800
+
+edk2-spacemit (0.0.57) trixie; urgency=medium
+
+  * K3: replace PlatformBootManagerDxe with BootOrderDxe to prefer NVMe
+    and UFS on initial setup and preserve subsequent user choices.
+    Import Gerrit 26074 patch set 2 and its prerequisite revert.
+  * Advance the default K3 firmware version to 57.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 14 Dec 2026 23:59:39 +0800
+
+edk2-spacemit (0.0.56) trixie; urgency=medium
+
+  * Import Gerrit change 24842, patch set 1, for intermittent K3 UFS
+    detection failures after reboot.
+  * Advance the package and default numeric firmware version to 56.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 23 Nov 2026 15:36:34 +0800
+
+edk2-spacemit (0.0.55) trixie; urgency=medium
+
+  * Import the upstream platform boot manager and its GenericBdsLib dependencies
+    from Gerrit 24770 patch set 2 (465946db5060968b370db0e2bf215bc63b937692).
+  * Enable the upstream boot-category ordering on MUSE-Pico. Preserve the
+    firmware update, device-tree and power-management implementation.
+  * Advance the default package and numeric EDK2 version beyond delivered 54.
+    This is an internal boot-order candidate, not a published firmware baseline.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Tue, 17 Nov 2026 18:30:00 +0800
+
+edk2-spacemit (0.0.53) trixie; urgency=medium
+
+  * Import edk2 eb0a54c53c3aca8ebbae51cadf4c7b3531c4b9e6, containing
+    the upstream XHCI asynchronous callback and DMA lifetime fixes.
+    Preserve the existing platform firmware update progress display.
+  * Advance the package and numeric EDK2 firmware version together to 53.
+  * Use native host headers in the FMP progress tests so the source package
+    also passes its host tests on riscv64 builders.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 12 Nov 2026 20:14:07 +0800
+
+edk2-spacemit (0.0.52) trixie; urgency=medium
+
+  * Show Capsule update progress using the platform progress helper and the
+    upstream BootLogoUpdateProgress implementation after verified blocks.
+  * Advance the numeric EDK2 firmware version to 52 and verify progress-library
+    link inputs, executable ELF code and each final FIT-embedded FMP driver.
+    Retain production Capsule trust, device-tree boot and the EC update policy.
+  * Preserve build-verification bytes through Debian packaging and replay its
+    recorded link paths without editing evidence. Restrict GenFw replay path
+    differences to its validated CodeView input filename and length.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 12 Nov 2026 09:00:00 +0800
+
+edk2-spacemit (0.0.51) trixie; urgency=medium
+
+  * Import edk2-platforms e892d3b8d2f8050c9d6ca974d5b51d6a5175bf3d:
+    use hardware VPU power sequencing for the K3 Pico suspend/wakeup fix.
+  * Advance the numeric EDK2 firmware version to 51 for a standard update
+    from the delivered version 50. Keep the device-tree boot route,
+    production Capsule trust root and existing EC update policy unchanged.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 11 Nov 2026 16:14:12 +0800
+
+edk2-spacemit (0.0.50) trixie; urgency=medium
+
+  * Open EC maintenance and power approval in the product build.  The EC
+    updater still binds only on spacemit,k3-pico-itx; other boards do not
+    install it.  With the policy open, the FMP state variables are no
+    longer locked at the lock event; they rely on the ExitBootServices
+    memory lock in the EC device library.
+  * Advance the compiled EDK2 numeric version to 50.  Version 49 was an
+    internal EC test build on COM90, and the updater refuses an equal
+    version, so a product 49 could not replace it.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Sun, 08 Nov 2026 01:20:00 +0800
+
+edk2-spacemit (0.0.48) trixie; urgency=medium
+
+  * Switch the FMP and EC capsule trust root to the SpacemiT production
+    capsule root (DER SHA-256
+    50887bc0e87e58ca2068132dfb42f84921d6658215e6afd18b4b11f083a8971d);
+    keep EC maintenance and power approval disabled.
+  * Advance the compiled EDK2 numeric version to 48, the version validated
+    by an fwupd all-component upgrade from 46.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Fri, 06 Nov 2026 12:03:23 +0800
+
+edk2-spacemit (0.0.45) trixie; urgency=medium
+
+  * Integrate the Pico-ITX EC session and authenticated capsule backend;
+    retain the five existing K3 firmware update resources. Only a Pico-ITX
+    device with the new controller session protocol may bind the EC updater.
+  * Use the existing internal review certificate for EC capsules as well;
+    leave EC maintenance and power approval disabled in the ordinary build.
+    A separate explicitly approved test build may opt into both settings.
+  * Advance the package and running EDK2 firmware version together to 45.
+  * Verify the built FIT and firmware volume, compiled version and EC policy,
+    and the public trust in all six linked FMP instances. Export the same
+    build's verification inputs and report in the binary package.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 15:55:00 +0800
+
+edk2-spacemit (0.0.44) trixie; urgency=medium
+
+  * Keep existing firmware updater boot variables when allocating new
+    boot option numbers after an update changes firmware volume paths.
+    Check the corresponding variable as well as BootOrder and BootNext;
+    preserve unlisted options and report unexpected variable read errors.
+    Vendor the maintained edk2 fix 401b2aa2b514.
+  * Advance package and running firmware update versions together to 44.
+    Retain the ordinary device-tree build and deferred EC policy.
+  * Run the real boot-option allocator against isolated variable storage
+    during package checks, including the consumed BootNext regression,
+    separate namespaces, exhaustion and variable-read error handling.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 21:06:00 +0800
+
+edk2-spacemit (0.0.43) trixie; urgency=medium
+
+  * Defer the unvalidated EC update candidate while controller-side
+    cooperation and the ACPI update framework remain unresolved.
+    Vendor edk2-platforms 82ff84c9ab1d, restoring the maintained EC code
+    and ACPI-only inclusion without changing the runtime version slots.
+  * Stop supplying the ordinary device-tree build with an EC certificate
+    and remove the deferred EC state test from its package checks.
+  * Retain edk2 ba4e6e096316, the non-EC authenticated update drivers and
+    the actual firmware-volume alignment regression. Advance the package
+    and running firmware update versions together to 43.
+  * Select the alignment test's EDK2 headers from the actual host C
+    compiler target for both amd64 cross builds and native riscv64 builds;
+    reject unsupported targets instead of compiling against X64 headers.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 18:06:00 +0800
+
+edk2-spacemit (0.0.42) trixie; urgency=medium
+
+  * Advance the package and internal firmware update versions together to 42
+    for a five-component update verified by actual running-version changes.
+  * Retain the validated firmware source snapshot, device-tree boot mode,
+    authentication policy and early firmware-volume allocation fix.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 11:36:00 +0800
+
+edk2-spacemit (0.0.41) trixie; urgency=medium
+
+  * Preserve GenSec's decompressed section-stream alignment in PrePiLib.
+    Avoid a second whole-volume allocation which exhausts the 32 MiB SEC
+    pool once the EC-enabled DXE volume grows past 16 MiB.
+  * Vendor edk2 commit ba4e6e096316; keep the EC backend, trust policy and
+    runtime identity slots from candidate 40.
+  * Exercise the actual generated stream with the real PrePiLib parser and
+    a bounded allocator; cover padded and unaligned small sections as well.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 02:53:00 +0800
+
+edk2-spacemit (0.0.40) trixie; urgency=medium
+
+  * Reserve zero-filled version and identity fields in each K3 boot device
+    tree so OpenSBI can report running firmware without enlarging the tree.
+    Unobserved component versions remain zero.
+  * Retain the authenticated EC update backend and persistent attempt state
+    from the preceding candidate in the ordinary device-tree build.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 01:16:17 +0800
+
+edk2-spacemit (0.0.39) trixie; urgency=medium
+
+  * Vendor the EC update candidate from platform commit 4ba0c4dacbfc.
+    Include the authenticated EC update driver in device-tree boot builds;
+    retain runtime board and controller detection.
+  * Persist update attempts and confirm active controller versions after
+    activation and reboot, keeping target metadata separate from running code.
+  * Supply the EC public certificate through the normal package build and run
+    host regressions for interrupted, failed and delayed activation outcomes.
+    The existing internal review certificate is not a production trust root.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 01:00:00 +0800
+
+edk2-spacemit (0.0.38) trixie; urgency=medium
+
+  * Vendor the maintained Debian EDK2 and platform sources, including K3
+    firmware update support and the BS01DCMA device tree.
+  * Build directly with dpkg-buildpackage using device-tree boot (ACPI off).
+    Keep FMP version 38 and the existing internal review public trust root;
+    compilation requires no private signing key.
+  * Record vendor source revisions under debian/vendor, honor parallel build
+    limits and avoid rewriting unrelated vendored autotools files.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Sun, 01 Nov 2026 12:00:00 +0800
+
+edk2-spacemit (0.0.10) resolute; urgency=medium
+
+  * Sync edk2-platforms to 8495d82fcbdb from k3-release: DeepComputing
+    FML13V05 support, with a new board DTB and FIT configuration
+    selected from the TLV EEPROM product name
+  * New CompatibleFixupDxe rewrites the root compatible string of the
+    COM260 DTB to spacemit,<product_name> for the selected SKU; the TQ
+    variants get their own FIT configurations (k3_com260_tq,
+    k3_com260_ifx_tq)
+  * edk2 is not touched in this update
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Fri, 16 Oct 2026 11:08:04 +0800
+
+edk2-spacemit (0.0.9) resolute; urgency=medium
+
+  * Sync edk2-platforms to e36cf450 from k3-release: EVB support, hardened
+    runtime SKU detection, and a PostBuild fix for locating the built images
+  * edk2 is unchanged (k3-release moved to bd5c8d4c, which only drops stale
+    gitlink entries)
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 17 Sep 2026 18:30:00 +0800
+
+edk2-spacemit (0.0.8) resolute; urgency=medium
+
+  * Sync edk2-platforms to 8f25d126 from k3-release: multi-config FIT
+    with per-board DTBs, SmbiosTlvOverrideDxe, DwEqosDxe Tx reclaim
+  * Vendor edk2 and edk2-platforms in-tree instead of using submodules
+  * Firmware version string now follows the Debian package version
+  * Depend on u-boot-spl-spacemit, conflict with u-boot-spacemit
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 17 Sep 2026 10:00:00 +0800
+
+edk2-spacemit (0.0.7) resolute; urgency=medium
+
+  * Initial for main
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 24 Jun 2026 14:45:28 +0800

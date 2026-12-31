@@ -1,0 +1,31 @@
+From: Andre Heider <a.heider@gmail.com>
+Subject: [PATCH] nvmem: layouts: onie-tlv: fix hang on unknown types
+Origin: upstream, https://github.com/torvalds/linux/commit/ea41020b9018e31c2ea7e9d89021e3e6d7470883
+Upstream-Status: Backport [ea41020b9018e31c2ea7e9d89021e3e6d7470883]
+
+The unknown-field path must advance the input offset as well. Otherwise a
+valid table containing an unknown type spins forever in the probe worker.
+The upstream commit and exact two-addition/one-deletion change were verified
+on 2026-10-21. Context line numbers are adjusted for the vendor 6.18.3 tree;
+there are no K3-specific semantics in this backport. Keep upstream authorship
+and do not submit this already-merged fix as a new change.
+
+--- a/drivers/nvmem/layouts/onie-tlv.c
++++ b/drivers/nvmem/layouts/onie-tlv.c
+@@ -122,7 +122,7 @@
+ 		cell.name = onie_tlv_cell_name(tlv.type);
+ 		if (!cell.name)
+-			continue;
++			goto next;
+ 
+ 		cell.offset = hdr_len + offset + sizeof(tlv.type) + sizeof(tlv.len);
+ 		cell.bytes = tlv.len;
+ 		cell.np = of_get_child_by_name(layout, cell.name);
+@@ -136,6 +136,7 @@
+ 			return ret;
+ 		}
+ 
++next:
+ 		offset += sizeof(tlv) + tlv.len;
+ 	}
+ 

@@ -1,0 +1,104 @@
+opensbi-spacemit (1.0.9+git20261026.spacemit12) UNRELEASED; urgency=medium
+
+  * Prepare the next explicit firmware release for a BS01DCMA combination
+    update, using K3_OPENSBI_RELEASE_VERSION=16 as the build input.
+  * Retain the already tested four-interface CCI map, normal console logging
+    and cache-only identity behavior without functional source changes.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 11:34:37 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit11) UNRELEASED; urgency=medium
+
+  * Remove temporary CCI diagnostics while retaining the K3 caller bound to
+    the declared four-interface map and its regression check.
+  * Restore the original controller access and polling code, without extra
+    reads, delays, tracing or a change to the controller's wait policy.
+  * Keep normal console logging and cache-only runtime identity reporting;
+    firmware release version remains an explicit build input.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 09:54:16 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit10) UNRELEASED; urgency=medium
+
+  * Enable only the CCI interfaces declared in the K3 map. The map has four
+    entries; passing seven indices read beyond it and could write to unrelated
+    controller addresses determined by adjacent linked data.
+  * Add temporary diagnostics for the actual interface and control/status
+    addresses, reporting the first existing status poll without extra reads,
+    delays or a change to the wait policy or public CCI interface.
+  * Exercise the real early-init caller and platform map with hardware stubs;
+    reject an index outside the map before any simulated controller access.
+  * Keep console logging and the cache-only identity behavior. The firmware
+    release remains an external build input. The exact hardware stop point
+    and successful boot still require validation.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 09:35:42 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit8) UNRELEASED; urgency=medium
+
+  * Prepare an untraced K3 comparison candidate: restore the cache-only
+    identity behavior from 1b35a956 while retaining console logging.
+  * Keep firmware release version as an explicit build input; the intended
+    comparison uses K3_OPENSBI_RELEASE_VERSION=12, not the package revision.
+  * Removing trace output does not establish the cause of the earlier boot
+    failure or prove this candidate boots on hardware.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 08:58:33 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit7) UNRELEASED; urgency=medium
+
+  * Diagnostic candidate only: enable K3 console logging and trace the
+    optional identity snapshot around tree validation, mailbox lookup,
+    cached metadata access and the final-init call boundary.
+  * Preserve the existing compiler optimization, cache-only access and
+    nonfatal missing-identity behavior. Add no controller requests or waits.
+    These markers do not establish that the boot failure is fixed.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 08:18:33 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit6) UNRELEASED; urgency=medium
+
+  * Restore the K3 runtime version handoff using only metadata cached by
+    normal controller initialization. Never initialize, retry or query a
+    controller from the optional firmware identity snapshot.
+  * Keep device-tree updates within preallocated, same-sized handoff slots.
+    Exercise the real producer with valid, missing, ambiguous and malformed
+    metadata and check that it cannot grow the tree or overwrite its tail.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 01:16:17 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit5) UNRELEASED; urgency=medium
+
+  * Separate the ordinary unsigned package build from the authorized firmware
+    signing step, and bind signing to the recorded source commit and payload.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 29 Oct 2026 10:38:38 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit4) UNRELEASED; urgency=medium
+
+  * Prototype an internal /chosen build-identity handoff: only this OpenSBI
+    image and the observed RCPU0 cache, never a claim about both RCPUs.
+  * Keep missing metadata and insufficient tree space nonfatal; do not add
+    a BASE channel, SBI call, ESRT mapping or FMP resource.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 23:30:00 +0800
+
+opensbi-spacemit (1.0.9+git20261026.spacemit3) UNRELEASED; urgency=medium
+
+  * Validate received RPMI platform information length and preserve opaque
+    string bytes when converting the two numeric header words.
+  * Handle absent information without zero-size allocation, and terminate
+    nonempty cached information within the allocated buffer.
+  * Bind archive builds, firmware banner and package metadata to the exact
+    explicitly validated source commit, not an enclosing repository.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Mon, 26 Oct 2026 23:00:00 +0800
+
+opensbi-spacemit (1.0.9+git20261021.spacemit2) UNRELEASED; urgency=medium
+
+  * Keep the existing native Debian package build and include a signed FMP
+    capsule, a signed fwupd cabinet and their verified delivery manifest.
+  * Use an internal candidate resource identity; generating the capsule does
+    not register an OpenSBI FMP backend or validate a hardware upgrade.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 21 Oct 2026 23:35:00 +0800

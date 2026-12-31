@@ -1,0 +1,481 @@
+opensbi/k3 — Report cached boot identities in place and bound CCI access.
+Contributors: weizhi.li
+Base: https://github.com/spacemit-com/opensbi k3-br-v1.0.10
+Changes derived from the Debian v1.0.1 candidate 27 source series.
+License: BSD-2-Clause (see ../COPYING.BSD)
+
+diff --git a/include/sbi_utils/mailbox/fdt_mailbox.h b/include/sbi_utils/mailbox/fdt_mailbox.h
+index 0d5df34..9781869 100644
+--- a/include/sbi_utils/mailbox/fdt_mailbox.h
++++ b/include/sbi_utils/mailbox/fdt_mailbox.h
+@@ -27,6 +27,9 @@ struct fdt_mailbox {
+ int fdt_mailbox_request_chan(const void *fdt, int nodeoff, int index,
+ 			     struct mbox_chan **out_chan);
+ 
++/** Initialize a mailbox controller directly from its DT node */
++int fdt_mailbox_init_by_offset(const void *fdt, int nodeoff);
++
+ /** Simple xlate function to convert one mailbox FDT cell into channel args */
+ int fdt_mailbox_simple_xlate(struct mbox_controller *mbox,
+ 			     const struct fdt_phandle_args *pargs,
+diff --git a/include/sbi_utils/mailbox/rpmi_mailbox.h b/include/sbi_utils/mailbox/rpmi_mailbox.h
+index a23ad8c..9ae11cd 100644
+--- a/include/sbi_utils/mailbox/rpmi_mailbox.h
++++ b/include/sbi_utils/mailbox/rpmi_mailbox.h
+@@ -19,6 +19,13 @@
+ /** Convert RPMI error to SBI error */
+ int rpmi_xlate_error(enum rpmi_error error);
+ 
++/* Read-only snapshot of an initialized RPMI controller's optional metadata.
++ * Does not initialize a controller, send a request, or wait for a response.
++ * Controller IDs are original FDT offsets: call before editing that tree. */
++int rpmi_shmem_cached_platform_info(unsigned int controller_id,
++				   char *buffer, unsigned int capacity,
++				   unsigned int *length);
++
+ /** Typical RPMI normal request with at least status code in response */
+ int rpmi_normal_request_with_status(
+ 			struct mbox_chan *chan, u32 service_id,
+diff --git a/lib/utils/mailbox/fdt_mailbox.c b/lib/utils/mailbox/fdt_mailbox.c
+index 6378ab0..dde302f 100644
+--- a/lib/utils/mailbox/fdt_mailbox.c
++++ b/lib/utils/mailbox/fdt_mailbox.c
+@@ -39,6 +39,13 @@ static int fdt_mbox_controller_find(const void *fdt, int nodeoff,
+ 	return 0;
+ }
+ 
++int fdt_mailbox_init_by_offset(const void *fdt, int nodeoff)
++{
++	if (!fdt || nodeoff < 0)
++		return SBI_EINVAL;
++	return fdt_mbox_controller_find(fdt, nodeoff, NULL);
++}
++
+ int fdt_mailbox_request_chan(const void *fdt, int nodeoff, int index,
+ 			     struct mbox_chan **out_chan)
+ {
+diff --git a/lib/utils/mailbox/fdt_mailbox_rpmi_shmem.c b/lib/utils/mailbox/fdt_mailbox_rpmi_shmem.c
+index d7dc7dd..61f0555 100644
+--- a/lib/utils/mailbox/fdt_mailbox_rpmi_shmem.c
++++ b/lib/utils/mailbox/fdt_mailbox_rpmi_shmem.c
+@@ -460,35 +460,51 @@ static int smq_tx(struct rpmi_shmem_mbox_controller *mctl,
+ 
+ static int rpmi_get_platform_info(struct rpmi_shmem_mbox_controller *mctl)
+ {
++	struct rpmi_message_args args = { 0 };
++	struct mbox_xfer xfer;
++	struct rpmi_base_get_platform_info_resp *resp;
++	u32 capacity, length;
+ 	int ret = SBI_OK;
+ 
+-	/**
+-	 * platform string can occupy max possible size
+-	 * max possible space in the message data as
+-	 * per the format
+-	 */
+-	struct rpmi_base_get_platform_info_resp *resp =
+-			sbi_zalloc(RPMI_MSG_DATA_SIZE(mctl->slot_size));
++	if (mctl->slot_size < sizeof(struct rpmi_message_header) + sizeof(*resp))
++		return SBI_EINVAL;
++	capacity = RPMI_MSG_DATA_SIZE(mctl->slot_size);
++	resp = sbi_zalloc(capacity);
+ 	if (!resp)
+ 		return SBI_ENOMEM;
+ 
+-	ret = rpmi_normal_request_with_status(mctl->base_chan,
+-				 RPMI_BASE_SRV_GET_PLATFORM_INFO,
+-				 NULL, 0, 0,
+-				 resp,
+-				 RPMI_MSG_DATA_SIZE(mctl->slot_size)/4,
+-				 RPMI_MSG_DATA_SIZE(mctl->slot_size)/4);
++	/* Only status and length are words; the remaining bytes are opaque. */
++	args.type = RPMI_MSG_NORMAL_REQUEST;
++	args.service_id = RPMI_BASE_SRV_GET_PLATFORM_INFO;
++	args.rx_endian_words = 2;
++	mbox_xfer_init_txrx(&xfer, &args, NULL, 0, RPMI_DEF_TX_TIMEOUT,
++			    resp, capacity, RPMI_DEF_RX_TIMEOUT);
++	ret = mbox_chan_xfer(mctl->base_chan, &xfer);
+ 	if (ret)
+ 		goto fail_free_resp;
+ 
+-	mctl->plat_info_len = resp->plat_info_len;
+-	mctl->plat_info = sbi_zalloc(mctl->plat_info_len);
++	if (args.rx_data_len < sizeof(*resp) || args.rx_data_len > capacity) {
++		ret = SBI_EINVAL;
++		goto fail_free_resp;
++	}
++	ret = rpmi_xlate_error(resp->status);
++	if (ret)
++		goto fail_free_resp;
++	length = resp->plat_info_len;
++	if (length > args.rx_data_len - sizeof(*resp)) {
++		ret = SBI_EINVAL;
++		goto fail_free_resp;
++	}
++	if (!length)
++		goto fail_free_resp;
++	mctl->plat_info = sbi_zalloc((unsigned long)length + 1);
+ 	if (!mctl->plat_info) {
+ 		ret = SBI_ENOMEM;
+ 		goto fail_free_resp;
+ 	}
+ 
+-	sbi_strncpy(mctl->plat_info, resp->plat_info, mctl->plat_info_len);
++	sbi_memcpy(mctl->plat_info, resp->plat_info, length);
++	mctl->plat_info_len = length;
+ 
+ fail_free_resp:
+ 	sbi_free(resp);
+@@ -658,6 +674,32 @@ static void rpmi_shmem_mbox_free_chan(struct mbox_controller *mbox,
+ 
+ extern struct fdt_mailbox fdt_mailbox_rpmi_shmem;
+ 
++int rpmi_shmem_cached_platform_info(unsigned int controller_id,
++				   char *buffer, unsigned int capacity,
++				   unsigned int *length)
++{
++	struct mbox_controller *controller;
++	struct rpmi_shmem_mbox_controller *mctl;
++
++	if (!buffer || !capacity || !length)
++		return SBI_EINVAL;
++	buffer[0] = 0;
++	*length = 0;
++	controller = mbox_controller_find(controller_id);
++	if (!controller || controller->driver != &fdt_mailbox_rpmi_shmem)
++		return SBI_ENODEV;
++	mctl = container_of(controller, struct rpmi_shmem_mbox_controller, controller);
++	/* This accessor is a snapshot, never a second hardware query. */
++	if (!mctl->plat_info || !mctl->plat_info_len)
++		return SBI_ENOENT;
++	if (mctl->plat_info_len >= capacity)
++		return SBI_EINVAL;
++	sbi_memcpy(buffer, mctl->plat_info, mctl->plat_info_len);
++	buffer[mctl->plat_info_len] = 0;
++	*length = mctl->plat_info_len;
++	return 0;
++}
++
+ static int rpmi_shmem_transport_init(struct rpmi_shmem_mbox_controller *mctl,
+ 				     const void *fdt, int nodeoff)
+ {
+diff --git a/platform/generic/Kconfig b/platform/generic/Kconfig
+index e25c2c0..cf2f419 100644
+--- a/platform/generic/Kconfig
++++ b/platform/generic/Kconfig
+@@ -78,6 +78,14 @@ if PLATFORM_SPACEMIT_K3
+ 		bool "Spacemit K3 board fpag"
+ 		default n
+ 
++	config PLATFORM_SPACEMIT_K3_RELEASE_VERSION
++		int "Spacemit K3 numeric release version"
++		default 0
++		range 0 2147483647
++		help
++			Nonzero monotonic numeric version published to the next
++			boot stage. Zero means unknown and is not published.
++
+ 	config FIT_SIGNATURE
+ 		bool "Enable signature build for FIT Images"
+ 		default n
+diff --git a/platform/generic/configs/k3_defconfig b/platform/generic/configs/k3_defconfig
+index 5e6b6aa..3bbbf39 100644
+--- a/platform/generic/configs/k3_defconfig
++++ b/platform/generic/configs/k3_defconfig
+@@ -1,4 +1,5 @@
+ CONFIG_PLATFORM_SPACEMIT_K3=y
++CONFIG_ENABLE_LOGGING=y
+ CONFIG_FDT_CPPC=y
+ CONFIG_FDT_CPPC_RPMI=y
+ CONFIG_FDT_HSM=y
+diff --git a/platform/generic/spacemit/k3_boot_identity.c b/platform/generic/spacemit/k3_boot_identity.c
+new file mode 100644
+index 0000000..bb31a8f
+--- /dev/null
++++ b/platform/generic/spacemit/k3_boot_identity.c
+@@ -0,0 +1,201 @@
++/* SPDX-License-Identifier: BSD-2-Clause
++ * Internal prototype: /chosen properties need binding/upstream review.
++ * Values are reported by executing components; they are not attestation.
++ */
++#include <libfdt.h>
++#include <sbi/sbi_console.h>
++#include <sbi/sbi_string.h>
++#include <sbi_utils/mailbox/rpmi_mailbox.h>
++#include "k3_boot_identity.h"
++
++static char rcpu0_identity[64];
++static unsigned int rcpu0_length;
++static unsigned int rcpu0_version;
++
++static int lower_hex(const char *s, unsigned int n)
++{
++	unsigned int i;
++	for (i = 0; i < n; i++)
++		if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
++			return 0;
++	return 1;
++}
++
++static int decimal_u32(const char *s, unsigned int n, unsigned int *value)
++{
++	unsigned int i, digit, parsed = 0;
++
++	if (!s || !value || !n || n > 10 || (n > 1 && s[0] == '0'))
++		return 0;
++	for (i = 0; i < n; i++) {
++		if (s[i] < '0' || s[i] > '9')
++			return 0;
++		digit = s[i] - '0';
++		if (parsed > (0xffffffffU - digit) / 10)
++			return 0;
++		parsed = parsed * 10 + digit;
++	}
++	if (!parsed)
++		return 0;
++	*value = parsed;
++	return 1;
++}
++
++static int parse_esos_platform_info(char *info, unsigned int length,
++				    unsigned int *version)
++{
++	static const char suffix[] = ";version=";
++
++	*version = 0;
++	if (length < 21 || sbi_memcmp(info, "os0_rcpu:", 9) ||
++	    !lower_hex(info + 9, 12))
++		return 0;
++	if (length == 21)
++		return 1;
++	if (length < 31 || length > 40 || sbi_memcmp(info + 21, suffix, 9) ||
++	    !decimal_u32(info + 30, length - 30, version))
++		return 0;
++	info[21] = 0;
++	return 1;
++}
++
++static int valid_tree(const void *fdt)
++{
++	/* 只做头部与尺寸检查。fdt_check_full() 会遍历整棵树并对每个节点做
++	 * 深度校验；在这块板传入的控制 FDT 上实测会让冷启动停住，而这里
++	 * 只需要确认可以安全读属性，不需要完整校验。 */
++	return fdt && !fdt_check_header(fdt) &&
++		fdt_totalsize(fdt) <= 1024 * 1024;
++}
++
++#ifdef CONFIG_FDT_MAILBOX_RPMI_SHMEM
++void spacemit_boot_identity_capture(const void *fdt)
++{
++	int node = -1, selected = -1, count = 0, len;
++	int ret;
++	const char *status;
++	const fdt32_t *reg;
++	unsigned int length = 0, i;
++	int matches;
++
++	rcpu0_length = 0;
++	rcpu0_version = 0;
++	rcpu0_identity[0] = 0;
++	if (!valid_tree(fdt)) {
++		sbi_printf("K3 identity: invalid control FDT\n");
++		return;
++	}
++	while ((node = fdt_node_offset_by_compatible(fdt, node, "riscv,rpmi-shmem-mbox")) >= 0) {
++		status = fdt_getprop(fdt, node, "status", &len);
++		if (status && (len != 5 || sbi_memcmp(status, "okay", 5)))
++			continue;
++		count++;
++		reg = fdt_getprop(fdt, node, "reg", &len);
++		/* Reviewed K3 RCPU0 topology: four queues at 0x100e00000 and
++		 * mailbox3 doorbell 0xcac90c00; never infer RCPU1 from this. */
++		matches = reg && len == 80 && fdt_address_cells(fdt, fdt_parent_offset(fdt, node)) == 2 &&
++		    fdt_size_cells(fdt, fdt_parent_offset(fdt, node)) == 2 &&
++		    fdt32_to_cpu(reg[16]) == 0 && fdt32_to_cpu(reg[17]) == 0xcac90c00 &&
++		    fdt32_to_cpu(reg[18]) == 0 && fdt32_to_cpu(reg[19]) == 0x100;
++		for (i = 0; matches && i < 4; i++)
++			matches = fdt32_to_cpu(reg[4 * i]) == 1 &&
++				fdt32_to_cpu(reg[4 * i + 1]) == 0xe00000 + i * 0x1000 &&
++				fdt32_to_cpu(reg[4 * i + 2]) == 0 &&
++				fdt32_to_cpu(reg[4 * i + 3]) == 0x1000;
++		if (matches)
++			selected = node;
++	}
++	if (count != 1 || selected < 0) {
++		sbi_printf("K3 identity: RPMI shmem nodes=%d selected=%d\n", count, selected);
++		return;
++	}
++	/* Normal platform services initialize this controller before final-init.
++	 * Read their snapshot only: firmware identity must not initialize a
++	 * controller, send a request, or wait for RCPU0 during cold boot.
++	 */
++	ret = rpmi_shmem_cached_platform_info(selected, rcpu0_identity,
++					    sizeof(rcpu0_identity), &length);
++	if (ret) {
++		sbi_printf("K3 identity: cached RPMI info ret=%d\n", ret);
++		return;
++	}
++	if (!parse_esos_platform_info(rcpu0_identity, length, &rcpu0_version)) {
++		sbi_printf("K3 identity: unexpected RCPU0 value len=%u\n", length);
++		rcpu0_identity[0] = 0;
++		return;
++	}
++	rcpu0_length = 21;
++}
++#else
++void spacemit_boot_identity_capture(const void *fdt)
++{
++	(void)fdt;
++	rcpu0_length = 0;
++	rcpu0_version = 0;
++	rcpu0_identity[0] = 0;
++}
++#endif
++
++static void replace_identity(void *fdt, const char *name, const char *value, unsigned int length)
++{
++	const void *current;
++	int current_len;
++	int chosen = fdt_path_offset(fdt, "/chosen");
++
++	if (chosen < 0 || !length)
++		return;
++	/* 只原地改写，不新增、不删除：任何改变 FDT 大小的操作都可能踩到
++	 * 紧邻内存，而这里只负责把已知值交给下一阶段，不值得冒这个险。
++	 * 属性不存在或长度不合就跳过，下一阶段按“未知”处理。 */
++	current = fdt_getprop(fdt, chosen, name, &current_len);
++	if (!current || current_len != (int)length + 1)
++		return;
++	if (fdt_setprop_inplace(fdt, chosen, name, value, length + 1))
++		sbi_printf("K3 boot identity %s unavailable (inplace failed)\n", name);
++}
++
++static void replace_version(void *fdt, const char *name, unsigned int value)
++{
++	const void *current;
++	fdt32_t encoded;
++	int current_len;
++	int chosen = fdt_path_offset(fdt, "/chosen");
++
++	if (chosen < 0 || !value)
++		return;
++	current = fdt_getprop(fdt, chosen, name, &current_len);
++	if (!current || current_len != (int)sizeof(encoded))
++		return;
++	encoded = cpu_to_fdt32(value);
++	if (fdt_setprop_inplace(fdt, chosen, name, &encoded, sizeof(encoded)))
++		sbi_printf("K3 boot version %s unavailable (inplace failed)\n", name);
++}
++
++int spacemit_boot_identity_fixup(void *fdt, const struct fdt_match *match)
++{
++	const char *build = "";
++	unsigned int length = 0, opensbi_version = 0;
++	(void)match;
++	if (!valid_tree(fdt))
++		return 0;
++#ifdef OPENSBI_VERSION_GIT
++	build = OPENSBI_VERSION_GIT;
++	if (sizeof(OPENSBI_VERSION_GIT) == 41 && lower_hex(build, 40))
++		length = 40;
++#endif
++#ifdef CONFIG_PLATFORM_SPACEMIT_K3_RELEASE_VERSION
++	opensbi_version = CONFIG_PLATFORM_SPACEMIT_K3_RELEASE_VERSION;
++#endif
++	/* No expansion: NOSPACE means unknown, not an out-of-bounds write or
++	 * a reason to prevent the machine booting. Other components stay absent. */
++	replace_identity(fdt, "spacemit,opensbi-build-id", build, length);
++	replace_version(fdt, "spacemit,opensbi-version", opensbi_version);
++	if (rcpu0_length)
++		replace_identity(fdt, "spacemit,esos-rcpu0-build-id",
++				 rcpu0_identity, rcpu0_length);
++	else
++		replace_identity(fdt, "spacemit,esos-rcpu0-build-id",
++				 rcpu0_identity, 0);
++	replace_version(fdt, "spacemit,esos-rcpu0-version", rcpu0_version);
++	return 0;
++}
+diff --git a/platform/generic/spacemit/k3_boot_identity.h b/platform/generic/spacemit/k3_boot_identity.h
+new file mode 100644
+index 0000000..219d7ae
+--- /dev/null
++++ b/platform/generic/spacemit/k3_boot_identity.h
+@@ -0,0 +1,4 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++void spacemit_boot_identity_capture(const void *fdt);
++struct fdt_match;
++int spacemit_boot_identity_fixup(void *fdt, const struct fdt_match *match);
+diff --git a/platform/generic/spacemit/objects.mk b/platform/generic/spacemit/objects.mk
+index 4179beb..2a46103 100644
+--- a/platform/generic/spacemit/objects.mk
++++ b/platform/generic/spacemit/objects.mk
+@@ -4,6 +4,7 @@
+ 
+ carray-platform_override_modules-$(CONFIG_PLATFORM_SPACEMIT_K3) += spacemit_k3
+ platform-objs-$(CONFIG_PLATFORM_SPACEMIT_K3) += spacemit/spacemit_k3.o spacemit/k3_corepm.o
++platform-objs-$(CONFIG_PLATFORM_SPACEMIT_K3) += spacemit/k3_boot_identity.o
+ 
+ ifeq ($(CONFIG_FIT_SIGNATURE),)
+ firmware-its-$(CONFIG_PLATFORM_SPACEMIT_K3) += spacemit/fw_dynamic.its
+diff --git a/platform/generic/spacemit/spacemit_k3.c b/platform/generic/spacemit/spacemit_k3.c
+index e6f81fb..0304e79 100644
+--- a/platform/generic/spacemit/spacemit_k3.c
++++ b/platform/generic/spacemit/spacemit_k3.c
+@@ -4,6 +4,7 @@
+ 
+ #include <libfdt.h>
+ #include <platform_override.h>
++#include "k3_boot_identity.h"
+ #include <sbi/riscv_asm.h>
+ #include <sbi/riscv_encoding.h>
+ #include <sbi/riscv_io.h>
+@@ -101,7 +102,7 @@ void boot_entry_dummy(unsigned long sc)
+ static int spacemit_k3_early_init(bool cold_boot, const void *fdt, const struct fdt_match *match)
+ {
+ 	int i, rc;
+-	unsigned int hartid;
++	unsigned int hartid, cci_index;
+ 	unsigned long cluster_id;
+ 	struct sbi_scratch *scratch;
+ 
+@@ -153,13 +154,9 @@ static int spacemit_k3_early_init(bool cold_boot, const void *fdt, const struct
+ 		}
+ 
+ 		/* enable the cci */
+-		cci_enable_snoop_dvm_reqs(0);
+-		cci_enable_snoop_dvm_reqs(1);
+-		cci_enable_snoop_dvm_reqs(2);
+-		cci_enable_snoop_dvm_reqs(3);
+-		cci_enable_snoop_dvm_reqs(4);
+-		cci_enable_snoop_dvm_reqs(5);
+-		cci_enable_snoop_dvm_reqs(6);
++		/* The helper takes a map index, not a hardware interface ID. */
++		for (cci_index = 0; cci_index < array_size(cci_map); cci_index++)
++			cci_enable_snoop_dvm_reqs(cci_index);
+ 
+ 		for (i = 0; i < platform.hart_count; ++i)
+ 			/* devote the cluster */
+@@ -219,8 +216,14 @@ unsigned long hart_imisc_save_offset;
+ 
+ static int spacemit_k3_final_init(bool cold_boot, void *fdt, const struct fdt_match *match)
+ {
+-	if (cold_boot)
++	if (cold_boot) {
+ 		hart_imisc_save_offset = sbi_scratch_alloc_offset(sizeof(struct imsic_config));
++		/* Snapshot already cached metadata before generic FDT edits change
++		 * the controller's node offset. This never queries the controller.
++		 */
++		spacemit_boot_identity_capture(fdt);
++	}
++	(void)match;
+ 
+ 	return 0;
+ }
+@@ -421,6 +424,7 @@ const struct platform_override spacemit_k3 = {
+ 	.match_table = spacemit_k3_mach,
+ 	.early_init = spacemit_k3_early_init,
+ 	.final_init = spacemit_k3_final_init,
++	.fdt_fixup = spacemit_boot_identity_fixup,
+ 	.cold_boot_allowed = spacemit_k3_cold_boot_allowed,
+ 	.emulate_load = spacemit_k3_emulate_load,
+ 	.emulate_store = spacemit_k3_emulate_store,

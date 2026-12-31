@@ -1,0 +1,9 @@
+K3 boot firmware
+================
+
+This package places edk2.itb in /usr/lib/uefi/spacemit/. Installing it does
+not write the firmware to the board. Check the board model and keep your
+recovery media before trying a new build.
+
+To include your build in a development archive, select --replace edk2 in
+the builder's pack-firmware command. Check the input path in the preview.

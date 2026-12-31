@@ -1,0 +1,46 @@
+From: Weizhi Li <weizhi.li@spacemit.com>
+Subject: [PATCH] PCI: spacemit-k1: Wait for link before the first scan on K3
+Origin: vendor, SpacemiT K3 PCIe backport
+Upstream-Status: Backport [adapted for K3 on 6.18.3, upstream 142d5869f6ee]
+
+On the K3 Pico-ITX an NVMe drive can send a Device Readiness Status
+message with bus number 00 while the root port expects bus 01. If
+we rely solely on the link-up interrupt, pci_host_probe() can enable
+ACS Source Validation and DPC before the message arrives. The port
+then logs an ACS violation and DPC isolates the drive. Rescanning an
+already isolated link does not recover it.
+
+Leave use_linkup_irq clear on K3 so the DesignWare host waits for
+link training and the configuration delay before pci_host_probe().
+Still request the interrupt for links that come up after the timeout.
+Keep the K1 path unchanged.
+
+The 6.18.3 core still has use_linkup_irq. Drop this local change when
+moving to the K3 6.18.58 base, where the core already waits unconditionally
+(upstream 142d5869f6ee, stable fcfdf9794afe) and the SpacemiT driver
+no longer sets that field (620c2f4703b5).
+
+Fixes: 315b57efe913 ("PCI: spacemit: Add support the irq of link up")
+---
+ drivers/pci/controller/dwc/pcie-spacemit-k1.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/pci/controller/dwc/pcie-spacemit-k1.c b/drivers/pci/controller/dwc/pcie-spacemit-k1.c
+index 3c7c94fbcebb..d2002260b8e7 100644
+--- a/drivers/pci/controller/dwc/pcie-spacemit-k1.c
++++ b/drivers/pci/controller/dwc/pcie-spacemit-k1.c
+@@ -1165,7 +1165,13 @@ static int k1_pcie_probe(struct platform_device *pdev)
+ 	pcie_iommu_bypass_setup(k1);
+ 
+ 	irq = platform_get_irq_byname_optional(pdev, "pcie_irq");
+-	if (irq > 0)
++	/*
++	 * On K3, let the core wait for the link before the first scan.
++	 * Otherwise ACS can reject an early Device Readiness Status
++	 * message and DPC can isolate the endpoint before the IRQ rescan.
++	 * Keep the interrupt for links that come up after the timeout.
++	 */
++	if (irq > 0 && !IS_ENABLED(CONFIG_SOC_SPACEMIT_K3))
+ 		pp->use_linkup_irq = true;
+ 
+ 	if (device_property_read_bool(dev, "wakeup-source"))

@@ -1,0 +1,36 @@
+From: Debian BSP Agent <bsp@bianbu.xyz>
+Subject: bcmdhd: resolve include paths when building with O=
+Forwarded: no
+
+kbuild sets $(src) to the object-relative directory (scripts/Makefile.build:
+"src := $(obj)") and includes this Makefile through $(srctree)/$(src).  The
+driver used $(src) directly as BCMDHD_ROOT and passed it to gcc as
+-I$(BCMDHD_ROOT)/include/.  A relative -I is resolved against the current
+directory, which is the object tree in a Debian O= build, so gcc looks for
+drivers/net/wireless/bcmdhd/include/typedefs.h there instead of in the
+source tree.  aiutils.c:44 includes <typedefs.h> and fails.
+
+Resolve the directory the way kbuild does and use it only for the two -I
+paths.  BCMDHD_ROOT is left as-is because it is also embedded in
+DHD_COMPILED and should keep its existing value, and absolute $(src)
+values (external module builds) stay untouched.
+
+diff --git a/drivers/net/wireless/bcmdhd/Makefile b/drivers/net/wireless/bcmdhd/Makefile
+index 46bc816c50c0..b3f351a7900b 100644
+--- a/drivers/net/wireless/bcmdhd/Makefile
++++ b/drivers/net/wireless/bcmdhd/Makefile
+@@ -481,10 +481,13 @@ endif
+ 
+ ARCH ?= arm64
+ BCMDHD_ROOT = $(src)
++# kbuild sets $(src) relative to the object tree; the sources, including
++# include/, live in $(srctree) when building with O=.
++BCMDHD_SRC_PATH = $(if $(filter /%,$(src)),$(src),$(srctree)/$(src))
+ #$(warning "BCMDHD_ROOT=$(BCMDHD_ROOT)")
+ EXTRA_CFLAGS = $(DHDCFLAGS)
+ EXTRA_CFLAGS += -DDHD_COMPILED=\"$(BCMDHD_ROOT)\"
+-EXTRA_CFLAGS += -I$(BCMDHD_ROOT)/include/ -I$(BCMDHD_ROOT)/
++EXTRA_CFLAGS += -I$(BCMDHD_SRC_PATH)/include/ -I$(BCMDHD_SRC_PATH)/
+ ifeq ($(CONFIG_BCMDHD),m)
+ EXTRA_LDFLAGS += --strip-debug
+ endif

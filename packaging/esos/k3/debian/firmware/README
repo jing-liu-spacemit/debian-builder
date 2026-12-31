@@ -1,0 +1,9 @@
+The Debian build produces an unsigned esos.itb for development and ignores
+KEY_DIR. It requires the matching esos-lite sources described in README.source.
+The build records the source commit, image digest and release versions
+embedded in both cores. It checks that the image contains both built binaries.
+
+Set K3_ESOS_RELEASE_VERSION explicitly for a new release. Check both embedded
+versions after rebuilding. Packaging does not sign updates or flash hardware.
+For build steps and update requirements see docs/en/development/
+firmware_customization.md and firmware_updates.md in the builder.

@@ -1,0 +1,28 @@
+Internal boot-identity prototype -- not a published Device Tree binding
+====================================================================
+
+The K3 final-init hook snapshots optional metadata from the already initialized
+RPMI shared-memory controller before generic FDT edits change node offsets.
+The snapshot accessor never initializes a controller or retries a hardware
+request. Missing normal-service metadata stays unknown; it cannot delay boot.
+The final FDT fixup only writes these internal /chosen properties:
+
+  spacemit,opensbi-build-id       exact 40-character build source commit
+  spacemit,esos-rcpu0-build-id    os0_rcpu:<12 lowercase hexadecimal characters>
+  spacemit,opensbi-version        nonzero build-supplied release number
+  spacemit,esos-rcpu0-version      nonzero number in the observed RCPU0 response
+
+Only one enabled controller with the reviewed RCPU0 queue/doorbell topology is
+accepted. This does not query RCPU1, and does not attest an entire ESOS bundle.
+No BASE channel or SBI call is added. No ESRT number or FMP device is created.
+
+Missing, ambiguous or invalid metadata is unknown. The EDK2 boot DTBs reserve
+zero-filled slots of 41, 22 and 4 bytes before SPL passes them to OpenSBI.
+The fixup only replaces same-sized slots; it never enlarges the live tree.
+An old DTB without these slots remains bootable with unknown versions.
+Only a bounded caller-owned copy is exposed by the read-only cache accessor.
+
+The names and semantics need binding/upstream review before a public ABI is
+claimed. A receiving EDK2 prototype snapshots bounded fields in an early HOB,
+so an OS loader replacing the system DTB cannot redefine the saved identity.
+HOB presence is not Secure Boot trust, execution health, or update activation.

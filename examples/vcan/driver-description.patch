@@ -1,0 +1,10 @@
+Description: Make a test kernel's vcan module easy to recognize with modinfo
+ This exercise changes only the module description and leaves the interface
+ and driver behavior unchanged.
+Forwarded: not-needed
+--- a/drivers/net/can/vcan.c
++++ b/drivers/net/can/vcan.c
+@@ -58,2 +58,2 @@
+-MODULE_DESCRIPTION("virtual CAN interface");
++MODULE_DESCRIPTION("virtual CAN interface (product test)");
+ MODULE_LICENSE("Dual BSD/GPL");

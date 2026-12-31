@@ -1,0 +1,170 @@
+linux-spacemit (6.6.63-1+spacemit17) trixie; urgency=medium
+
+  * Use the in-tree Bianbu K1 defconfig as the Debian K1 configuration base.
+  * Retain the K1 boot and suspend settings, firmware update support, module
+    signing, debugging information and Debian security configuration.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Sun, 06 Dec 2026 11:20:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit16) trixie; urgency=medium
+
+  * Allocate a fresh package revision for the verified CPU idle mitigation.
+    Check the resolved configuration during setup when the source explicitly
+    disables CPU_IDLE, so a Kconfig reverse select cannot silently undo it.
+  * Retain platform CPU frequency scaling, suspend and ACPI support. This
+    kernel series does not enable the ACPI processor driver on RISC-V.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Tue, 10 Nov 2026 22:29:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit15) trixie; urgency=medium
+
+  * Temporarily disable CONFIG_CPU_IDLE in the K1 platform configuration
+    while investigating intermittent RCU stalls. Keep CPU frequency
+    scaling and suspend configuration unchanged; no driver patch is added.
+    Re-enable idle management after the upstream platform fix is validated.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Tue, 10 Nov 2026 20:46:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit14) trixie; urgency=medium
+
+  * Build in a fixed RSA module signing certificate instead of the key the
+    kernel build generated, and leave module signing to the Jenkins job,
+    which holds the private key, so the same commit rebuilds to the same
+    bytes. Modules were previously installed unsigned (MODULE_SIG_ALL is
+    off for K1) and every module tainted the kernel.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Sun, 08 Nov 2026 08:36:58 +0800
+
+linux-spacemit (6.6.63-1+spacemit13) trixie; urgency=medium
+
+  * Backport upstream RISC-V SMBIOS/DMI support (d6ecd188937f, 6.11) and
+    enable CONFIG_DMI, CONFIG_DMIID and CONFIG_DMI_SYSFS for K1. The K1
+    EDK2 already publishes SMBIOS 3.0; without DMI fwupd reports no
+    vendor ID and refuses capsule updates that require DMI:SPACEMIT.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Fri, 06 Nov 2026 07:41:45 +0800
+
+linux-spacemit (6.6.63-1+spacemit12) trixie; urgency=medium
+
+  * Allocate the next ABI for the sealed-kernel upgrade path so the first
+    sealed generation keeps independent modules, device trees and boot
+    files as a rollback target. Let the stable metapackage select this
+    complete new group through its exact version dependency.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 22:54:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit11) trixie; urgency=medium
+
+  * Seal the kernel and this release's MUSE-Pi-Pro device trees in the
+    binary package so standard GRUB can load vmlinux without a target-side
+    generator or stubble-specific menu setting. Keep initrd external.
+  * Vendor the fixed stubble sources and validate the embedded bytes before
+    package checksums are generated; retain old image recovery entries
+    without letting their former default override the new kernel menu.
+  * Preserve the image's declared board arguments in shared GRUB defaults so
+    future normal and recovery entries retain the working boot conditions.
+  * Keep provenance and migration files beside the actual device trees so
+    Debian's directory aliases and /usr relocation preserve the boot group.
+  * Use Jenkins as the single build owner to prevent competing artifacts
+    with the same package version. Keep the previous ABI groups intact.
+
+ -- Weizhi Li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 17:54:05 +0800
+
+linux-spacemit (6.6.63-1+spacemit10) trixie; urgency=medium
+
+  * Allocate a distinct Debian 13 ABI name for each trixie revision,
+    following the same full-upstream-version and changelog-serial rule
+    used by K3. Keep image, headers, modules and device trees paired so
+    the previous kernel can remain installed for rollback.
+  * Keep the existing K1 kernel patches and security configuration.
+    This changes packaging names only; package co-installation and
+    actual boot and rollback validation are still pending. Previously
+    delivered packages and their original commits are unchanged.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 13:35:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit9) trixie; urgency=medium
+
+  * [riscv64/k1] Reserve the MUSE-Pi-Pro boot NOR for UEFI runtime
+    variable services before Linux QSPI probe touches the controller.
+    Keep both QSPI clock gates and their Linux-declared current parent
+    rates available, while retaining the non-EFI recovery path.
+    Pair this kernel with its matching device tree and regenerate stubble
+    before board validation. Keep the existing ABI and security config.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Thu, 05 Nov 2026 02:17:42 +0800
+
+linux-spacemit (6.6.63-1+spacemit8) trixie; urgency=medium
+
+  * Backport upstream 8765429279e7 (also in Linux 6.6.70): reject UMP
+    MIDI version requests when CONFIG_SND_SEQ_UMP is disabled.  This keeps
+    ALSA's negotiated event size consistent with the kernel and allows
+    PipeWire to fall back to legacy MIDI instead of parsing 28-byte events
+    as 32-byte events.  Keep the existing K1 UART configuration and ABI.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Wed, 04 Nov 2026 18:02:54 +0800
+
+linux-spacemit (6.6.63-1+spacemit7) trixie; urgency=medium
+
+  * Override generic 8250 defaults for K1 so the native pxa_k1x UART and
+    ttyS0 console remain enabled after Kconfig dependency resolution.
+
+ -- weizhi.li <weizhi.li@spacemit.com>  Tue, 03 Nov 2026 00:29:10 +0800
+
+linux-spacemit (6.6.63-1+spacemit6) trixie; urgency=medium
+
+  * Declare u-boot-tools as a riscv64 build dependency.  The vendor
+    arch/riscv default target also builds Image.itb/Image.gz.itb, so the
+    plain make in rules.real needs mkimage; without it the build stopped
+    after Image and Image.gz.  No patch, config or feature change.
+  * Point the kernel build entry at the registered push template.
+
+ -- Debian BSP Maintainers <bianbu-ci@spacemit.com>  Sat, 24 Oct 2026 23:50:02 +0800
+
+linux-spacemit (6.6.63-1+spacemit5) trixie; urgency=medium
+
+  * Resolve bcmdhd include paths against the source tree in O= builds.
+    Keep wireless enabled and preserve the existing compiled path identity.
+
+ -- Debian BSP Maintainers <bianbu-ci@spacemit.com>  Sat, 24 Oct 2026 20:46:44 +0800
+
+linux-spacemit (6.6.63-1+spacemit4) trixie; urgency=medium
+
+  * Resolve RTL8852BS platform files against the source tree in O= builds.
+    Keep wireless enabled and retain Debian security patches.
+
+ -- Debian BSP Maintainers <bianbu-ci@spacemit.com>  Sat, 24 Oct 2026 19:30:00 +0800
+
+linux-spacemit (6.6.63-1+spacemit3) trixie; urgency=medium
+
+  * Link symsearch into all Debian modpost helpers to match the vendor/stable
+    kernel object list. This fixes undefined symsearch_* references without
+    omitting module build tools or modifying the kernel security patch series.
+
+ -- Debian BSP <debian-bsp@spacemit.com>  Sat, 24 Oct 2026 09:01:25 +0000
+
+linux-spacemit (6.6.63-1+spacemit2) trixie; urgency=medium
+
+  * Scope the K1 reference package to riscv64 non-RT targets.
+    Unrelated architecture RT headers must not apply an incompatible RT
+    patch series to the vendor K1 source. Keep K1 image, headers and debug
+    packages enabled; retain the Debian security patch series.
+
+ -- Debian BSP <debian-bsp@spacemit.com>  Sat, 24 Oct 2026 08:15:03 +0000
+
+linux-spacemit (6.6.63-1+spacemit1) trixie; urgency=medium
+
+  * K1 (MUSE-Pi-Pro) Debian 13 packaging candidate based on Debian
+    6.6.15-2.  Keep the vendor 6.6.63 source at
+    efee05b3553fd3b3821afbee536771dc463263ee and add a k1 flavour.
+  * Reuse the official Debian packaging skeleton, including source
+    format, copyright and orig naming.  ABI is 6.6.63, derived from
+    the changelog by gencontrol; no UNRELEASED path is used.
+  * Refresh context-only Debian patches for 6.6.63 and keep all
+    applicable generic and RISC-V fixes.  Exclude only x86-specific
+    patches, recorded in debian/patches/k1-exclusions.txt.
+  * This is a source candidate only: no full kernel build, no device
+    operation and no hardware validation.
+
+ -- Debian BSP <debian-bsp@spacemit.com>  Sat, 24 Oct 2026 04:46:00 +0000
+

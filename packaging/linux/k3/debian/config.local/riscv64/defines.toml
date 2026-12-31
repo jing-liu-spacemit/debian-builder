@@ -1,0 +1,19 @@
+[[flavour]]
+name = 'riscv64'
+enable = false
+[flavour.defs]
+is_default = false
+
+[[flavour]]
+name = 'k3-uefi'
+[flavour.defs]
+is_default = true
+[flavour.description]
+hardware = 'SpacemiT K3 platforms with EDK2 UEFI firmware (validation candidate)'
+[flavour.build]
+# 复用当前 K3 源码内 BSP 的外设范围，只追加 Debian 产品配置差异。
+config_base = 'arch/riscv/configs/k3_bianbu_defconfig'
+config = ['riscv64/config.k3-uefi']
+[flavour.packages]
+# 安装器覆盖必须经正式介质实验后启用，不把候选写成已有官方安装支持。
+installer = false

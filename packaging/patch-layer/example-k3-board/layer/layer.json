@@ -1,0 +1,12 @@
+{
+  "name": "k3-acme-box",
+  "version_suffix": "+acme1",
+  "components": [
+    "linux"
+  ],
+  "boards": [
+    "k3"
+  ],
+  "maintainer": "Acme <dev@example.invalid>",
+  "description": "k3-acme-box 板级支持，由 packaging/new-board-layer.py 生成"
+}

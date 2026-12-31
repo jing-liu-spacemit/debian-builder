@@ -1,0 +1,2 @@
+# Try with --use-apt. Copy to common.list to include it in both builds.
+hello

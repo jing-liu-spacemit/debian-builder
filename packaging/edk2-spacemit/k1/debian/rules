@@ -1,0 +1,130 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+
+# EDK2 build environment
+export WORKSPACE = $(CURDIR)
+export PACKAGES_PATH = $(WORKSPACE)/edk2:$(WORKSPACE)/edk2-platforms
+export GCC5_RISCV64_PREFIX = riscv64-linux-gnu-
+export PYTHON_COMMAND = python3
+
+# K1 (SpacemiT K1 / MUSE-Pi-Pro).  This maintenance branch builds K1; the
+# K3 maintenance branch targets MUSE-Pico.  Board
+# selection in EDK2 is by -p <platform>.dsc, not by runtime DT matching, so
+# the path below is the only board selector.
+PLATFORM_DSC = Platform/Spacemit/K1/MUSE-Pi-Pro/MUSE-Pi-Pro.dsc
+PLATFORM_NAME = MUSE-Pi-Pro
+BUILD_TARGET = RELEASE
+FIT_OUTPUT = $(WORKSPACE)/fitimage/$(PLATFORM_NAME)/$(PLATFORM_NAME).itb
+FD_OUTPUT = $(WORKSPACE)/Build/$(PLATFORM_NAME)/$(BUILD_TARGET)_GCC5/FV/MUSE-PI-PRO.fd
+
+# MUSE-Pi-Pro.dsc hard-codes "POSTBUILD = python Platform/Spacemit/PostBuild.py".
+# The build tool spawns it through /bin/sh, so it needs a `python` on PATH even
+# though Debian 13 ships python3 only.  Provide a build-local shim instead of
+# patching the firmware description or adding python-is-python3 to the image.
+PYTHON_SHIM_DIR = $(WORKSPACE)/debian/python-shim
+BUILD_LOGDIR = $(WORKSPACE)/debian/k1-edk2-logs
+
+DEB_VERSION := $(shell dpkg-parsechangelog -S Version)
+BUILD_JOBS = $(or $(patsubst parallel=%,%,$(filter parallel=%,$(DEB_BUILD_OPTIONS))),1)
+# Capsules are accepted only when signed under the SpacemiT production capsule root.
+K1_FMP_EDK2_VERSION ?= 25
+K1_FMP_LOWEST_VERSION ?= 1
+K1_FMP_CERT ?= $(CURDIR)/debian/firmware/production-root.pem
+BUILD_VERIFICATION = debian/.firmware/k1-build-verification.json
+
+%:
+	dh $@
+
+# Firmware uses none of the vendored libraries' Autotools configure scripts.
+# Avoid changing their committed config.guess/config.sub before verification.
+override_dh_update_autotools_config:
+	mkdir -p debian/.firmware
+	python3 debian/verify-k1-source.py > debian/.firmware/k1-source-verification.json
+	cat debian/.firmware/k1-source-verification.json
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	python3 debian/firmware/prepare-trust.py $(K1_FMP_CERT) debian/.firmware/platform-trust.inc
+	rm -rf $(PYTHON_SHIM_DIR)
+	mkdir -p $(PYTHON_SHIM_DIR)
+	ln -s /usr/bin/python3 $(PYTHON_SHIM_DIR)/python
+	PATH=$(PYTHON_SHIM_DIR):$$PATH bash -c "source edk2/edksetup.sh && make -C edk2/BaseTools -j$(BUILD_JOBS)"
+# One bounded retry loop, in debian/k1-edk2-build.sh so it can be unit tested
+# with stub commands.  It retries only the reproducible edk2 defect where
+# FV/Ffs/<GUID><Name>/<Name>.offset depends on DEBUG/<Name>.efi, a file that is
+# only a side effect of the OUTPUT/<Name>.efi rule; anything else exits 1 at
+# once.  Each round keeps its own log under debian/k1-edk2-logs/.
+	PATH=$(PYTHON_SHIM_DIR):$$PATH \
+		sh debian/k1-edk2-build.sh $(BUILD_LOGDIR) \
+		bash -c "source edk2/edksetup.sh && build -a RISCV64 \
+			-p $(PLATFORM_DSC) -t GCC5 -b $(BUILD_TARGET) -n $(BUILD_JOBS) \
+			-D K1_FMP_ENABLE=TRUE -D K1_FMP_EDK2_VERSION=$(K1_FMP_EDK2_VERSION) \
+			-D K1_FMP_LOWEST_VERSION=$(K1_FMP_LOWEST_VERSION) \
+			-D K1_FMP_CERT_INCLUDE=$(CURDIR)/debian/.firmware/platform-trust.inc \
+			-D PLATFORM_VERSION=$(DEB_VERSION)"
+	cp $(FIT_OUTPUT) $(WORKSPACE)/edk2.itb
+	cp $(FD_OUTPUT) $(WORKSPACE)/MUSE-PI-PRO.fd
+
+override_dh_auto_install:
+	install -d $(CURDIR)/debian/edk2-spacemit-k1/usr/lib/uefi/spacemit/k1
+	install -m 0644 $(WORKSPACE)/edk2.itb \
+		$(CURDIR)/debian/edk2-spacemit-k1/usr/lib/uefi/spacemit/k1/$(PLATFORM_NAME).itb
+	install -m 0644 $(WORKSPACE)/MUSE-PI-PRO.fd \
+		$(CURDIR)/debian/edk2-spacemit-k1/usr/lib/uefi/spacemit/k1/MUSE-PI-PRO.fd
+	python3 debian/firmware/export-build-evidence.py --root $(CURDIR) --report $(BUILD_VERIFICATION) \
+		--destination $(CURDIR)/debian/edk2-spacemit-k1/usr/share/doc/edk2-spacemit-k1/build-verification
+
+override_dh_auto_test:
+	python3 debian/firmware/test-boot-option-allocation.py --edk2 $(CURDIR)/edk2
+	python3 debian/firmware/test-platform-boot-options.py --edk2 $(CURDIR)/edk2 --platforms $(CURDIR)/edk2-platforms
+	python3 debian/firmware/test-k1-build.py -v
+	python3 debian/firmware/test-k1-progress-link-evidence.py -v
+	python3 debian/firmware/verify-k1-build.py --artifact-root $(CURDIR) \
+		--fit $(WORKSPACE)/edk2.itb --fd $(WORKSPACE)/MUSE-PI-PRO.fd \
+		--guid-xref $(WORKSPACE)/Build/$(PLATFORM_NAME)/$(BUILD_TARGET)_GCC5/FV/Guid.xref \
+		--certificate $(K1_FMP_CERT) --build-dir $(WORKSPACE)/Build/$(PLATFORM_NAME)/$(BUILD_TARGET)_GCC5 \
+		--package-version $(DEB_VERSION) --version $(K1_FMP_EDK2_VERSION) --output $(BUILD_VERIFICATION)
+
+override_dh_auto_clean:
+	rm -rf debian/.firmware
+	rm -rf $(WORKSPACE)/Build
+	rm -rf $(WORKSPACE)/fitimage
+	rm -f $(WORKSPACE)/edk2.itb
+	rm -rf $(BUILD_LOGDIR)
+	rm -f $(WORKSPACE)/MUSE-PI-PRO.fd
+	rm -rf $(PYTHON_SHIM_DIR)
+	rm -rf $(WORKSPACE)/Conf/.cache
+# edksetup.sh resolves CONF_PATH to $(WORKSPACE)/edk2/Conf (BuildEnv walks
+# PACKAGES_PATH looking for a Conf directory when $(WORKSPACE)/Conf is absent),
+# so the real build residue lives there.  edk2/Conf/.gitignore contains "*",
+# which keeps it out of git status, but dpkg-source would still pack it into
+# the native source tarball.
+	rm -rf $(WORKSPACE)/edk2/Conf/.cache
+	rm -f $(WORKSPACE)/edk2/Conf/.AutoGenIdFile.txt
+	rm -f $(WORKSPACE)/edk2/Conf/BuildEnv.sh
+	rm -f $(WORKSPACE)/edk2/Conf/build_rule.txt
+	rm -f $(WORKSPACE)/edk2/Conf/target.txt
+	rm -f $(WORKSPACE)/edk2/Conf/tools_def.txt
+# BaseTools' clean removes *.pyc but leaves the __pycache__ directories behind.
+# Empty directories are invisible to git yet tar records them, so they would
+# show up in the source tarball.
+	find $(WORKSPACE)/edk2 -type d -name __pycache__ -empty -delete
+	$(MAKE) -C edk2/BaseTools clean 2>/dev/null || true
+
+# The report binds the original link ELF and GenFw bytes. Do not rewrite these
+# retained inputs when debhelper processes files under /usr/share/doc.
+override_dh_dwz:
+	dh_dwz -Xbuild-verification/
+
+# Firmware and retained build inputs are delivered without stripping.
+override_dh_strip:
+
+# These files are consumed by exact relative name and SHA-256 from the report.
+override_dh_compress:
+	dh_compress -Xbuild-verification/
+
+override_dh_shlibdeps:
+
+override_dh_makeshlibs:

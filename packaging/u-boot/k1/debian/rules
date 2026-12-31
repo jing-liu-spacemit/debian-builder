@@ -1,0 +1,38 @@
+#!/usr/bin/make -f
+# Use the standard Debian toolchain unless the caller selects another prefix.
+export CROSS_COMPILE ?= riscv64-linux-gnu-
+export ARCH=riscv
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	set -eu; commit="$$(python3 debian/firmware/source-identity.py)"; \
+	export PATH="$(CURDIR)/debian/build-tools:$$PATH"; \
+	version="$${K1_SPL_VERSION:-1}"; \
+	case "$$version" in ''|0*|*[!0-9]*) echo 'invalid K1 SPL version' >&2; exit 1;; esac; \
+	[ "$${#version}" -le 10 ] && [ "$$version" -le 2147483647 ]; \
+	[ ! -e .scmversion ] && [ ! -L .scmversion ] || { echo 'unexpected .scmversion' >&2; exit 1; }; \
+	trap 'rm -f .scmversion' EXIT HUP INT TERM; \
+	printf '%s\n' "-g$$(printf '%.10s' "$$commit")" > .scmversion; \
+	$(MAKE) k1_defconfig; \
+	scripts/config --set-str K1_SPL_BUILD_ID "spl:$$(printf '%.12s' "$$commit")" \
+		--set-val K1_SPL_RELEASE_VERSION "$$version"; \
+	$(MAKE) olddefconfig; \
+	dh_auto_build -- CC="$(CROSS_COMPILE)gcc"; \
+	cp -f u-boot-env-default.bin env.bin; \
+	python3 debian/firmware/build-receipt.py capture --source-commit "$$commit"
+
+override_dh_auto_test-arch:
+	python3 -B debian/firmware/test-build-receipt.py -v
+
+override_dh_auto_clean:
+	$(MAKE) clean
+	rm -f firmware-build-receipt.json env.bin
+
+override_dh_gencontrol:
+	set -eu; commit="$$(python3 debian/firmware/source-identity.py)"; \
+	printf 'misc:CommitId=%s\n' "$$commit" >> debian/u-boot-spacemit.substvars
+	dh_gencontrol
+
+override_dh_auto_test-indep:

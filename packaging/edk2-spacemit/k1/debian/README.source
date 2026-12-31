@@ -1,0 +1,46 @@
+K1 source layout and updates
+============================
+
+The source kit contains edk2/ and edk2-platforms/ in the board repository.
+The builder supplies packaging/edk2-spacemit/k1/debian/ and copies the kit's
+edk2-spacemit.copyright into the build copy as debian/copyright. All paths
+below are relative to that build copy.
+
+edk2/ and edk2-platforms/ are plain committed source directories. Their exact
+upstream commits are recorded in debian/vendor/edk2 and edk2-platforms; the
+native source-lock recorder reads these files from the same packaging commit.
+debian/vendor/k1-source-lock.json additionally records archive SHA-256 values,
+the original Git trees, and hashes of the materialized directories and all
+13 nested source paths. Package builds do not fetch submodules or remote code.
+
+Edit board files in the firmware workspace and commit them. The builder runs
+debian/record-k1-edits.py in a disposable build copy. It records your source
+commit and the local directory digests in that copy. The original vendor
+identifiers, archive checksums and all 13 nested references stay fixed.
+Review dependency updates separately in the builder's packaging repository.
+
+The builder runs python3 debian/verify-k1-source.py before compilation. It checks file
+contents, executable modes and symlink targets against the committed lock.
+The source check replaces dh_update_autotools_config because this firmware
+does not use the nested libraries' Autotools configure scripts.
+
+Build with Debian 13 and riscv64-linux-gnu-gcc, not an older binutils toolchain.
+debian/rules retains a local python-to-python3 shim for the upstream POSTBUILD
+command and the existing bounded retry for the EDK2 .efi/.offset dependency.
+These packaging helpers do not change the firmware source configuration.
+
+The build verifier also checks each generated FmpDxe instance: the linked
+ELF must retain SpacemitFmpProgress and upstream BootLogoUpdateProgress as
+executable functions, and repeating the recorded strip/GenFw conversion
+must reproduce the PE bytes embedded in the delivered FD and FIT. It records
+the actual progress libraries, object files, sources and generated makefile.
+This is build evidence; the progress display still requires a hardware update.
+
+Retained evidence under build-verification is excluded from dh_dwz and
+dh_compress; dh_strip remains disabled. The installed documentation keeps
+Debian's normal permissions. A replay consumer verifies a temporary copy's
+hash before making its GenFw executable. Original response-list bytes are
+preserved: their absolute paths must map from the recorded workspace to the
+same paths below the current workspace. PE comparison accepts only GenFw's
+validated NB10 input-DLL pathname, length field and zero padding changes;
+all remaining bytes must match the original module.

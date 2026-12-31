@@ -1,0 +1,9 @@
+K3 auxiliary core firmware
+==========================
+
+Find esos.itb and the two core executables under
+/usr/lib/riscv64-linux-gnu/esos/. The matching source kit includes the
+esos and esos-lite repositories. See the kit README for build instructions.
+
+Keep the reference files and check your board's flash layout and recovery
+procedure before replacing any firmware. These files are specific to K3.
